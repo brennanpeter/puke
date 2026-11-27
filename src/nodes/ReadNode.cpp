@@ -84,6 +84,12 @@ std::optional<ReadNode::AutoColorSpace> ReadNode::autoColorSpace(const RenderCon
     return chooseAuto(openFile(name(), path).spec, ctx.floatColorSpace);
 }
 
+bool isImageFile(const std::string& path) {
+    const bool known = OIIO::ImageInput::create(path) != nullptr;
+    if (!known) (void)OIIO::geterror();  // don't leave the message for someone else
+    return known;
+}
+
 std::string ReadNode::resolvePath(const RenderContext& ctx) const {
     const auto pattern = param<std::string>("file");
     int frame = wholeFrame(ctx.frame);
