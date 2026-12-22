@@ -20,6 +20,9 @@ namespace puke {
 // so nothing outside it is computed upstream.
 class CropNode : public Node {
 public:
+    std::string description() const override {
+        return "Keeps a rectangle of the image and blacks out the rest.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Crop"; }

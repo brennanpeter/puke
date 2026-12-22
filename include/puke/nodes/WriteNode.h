@@ -23,6 +23,9 @@ namespace puke {
 // so an interrupted render never leaves a truncated frame behind.
 class WriteNode : public Node {
 public:
+    std::string description() const override {
+        return "Writes its input to disk (EXR, PNG, ...), one file per frame, when the Write node is executed (rendered).";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Write"; }

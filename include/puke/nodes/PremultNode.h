@@ -9,6 +9,9 @@ namespace puke {
 // channel, pass through unchanged. No parameters.
 class PremultNode : public Node {
 public:
+    std::string description() const override {
+        return "Multiplies the color channels by alpha.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Premult"; }
@@ -24,6 +27,9 @@ protected:
 
 class UnpremultNode : public PremultNode {
 public:
+    std::string description() const override {
+        return "Divides the color channels by alpha (where alpha isn't zero).";
+    }
     using PremultNode::PremultNode;
     const char* typeName() const override { return "Unpremult"; }
 

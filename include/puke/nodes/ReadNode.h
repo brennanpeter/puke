@@ -22,6 +22,9 @@ namespace puke {
 // config's scene_linear role; see ColorConfig).
 class ReadNode : public Node {
 public:
+    std::string description() const override {
+        return "Reads an image or image sequence from disk (EXR, PNG, JPEG, TIFF, DPX, ...), converting it to the working color space.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Read"; }

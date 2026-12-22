@@ -10,3 +10,4 @@ golden_failures/
 .idea/
 *.swp
 .DS_Store
+__pycache__/

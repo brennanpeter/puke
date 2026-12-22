@@ -15,6 +15,9 @@ namespace puke {
 //                                       position() is its top-left corner
 class BackdropNode : public Node {
 public:
+    std::string description() const override {
+        return "A colored box in the node graph for grouping and labelling nodes. It has no inputs and renders nothing.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Backdrop"; }

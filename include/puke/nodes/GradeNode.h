@@ -28,6 +28,9 @@ namespace puke {
 // the empty area outside the data window grey.
 class GradeNode : public Node {
 public:
+    std::string description() const override {
+        return "Adjusts color: maps blackpoint/whitepoint to lift/gain, then multiply, offset and gamma, like Nuke's Grade.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Grade"; }

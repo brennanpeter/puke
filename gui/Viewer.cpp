@@ -19,6 +19,7 @@
 #include "Document.h"
 #include "RotoTool.h"
 #include "puke/color/ColorConfig.h"
+#include "puke/color/Display.h"
 #include "puke/engine/Engine.h"
 
 namespace pukegui {
@@ -27,37 +28,21 @@ namespace pukegui {
 
 namespace {
 
-// Working-space pixels -> an 8-bit image for the screen: pick channels,
-// apply exposure, then the OCIO display and view.
+// Working-space pixels -> an 8-bit image for the screen (puke::toDisplay8:
+// channels, exposure, then the OCIO display and view).
 QImage toDisplay(const puke::Image& working, const ViewRequest& req) {
+    puke::DisplaySettings s;
+    s.display = req.display;
+    s.view = req.view;
+    s.exposure = req.exposure;
+    s.channel = static_cast<puke::DisplaySettings::Channel>(req.channel);
+    const std::vector<std::uint8_t> rgb = puke::toDisplay8(working, s);
     const puke::Box& r = working.region();
-    puke::Image show(r, {"R", "G", "B"});
-    const int ch[4] = {working.channelIndex("R"), working.channelIndex("G"), working.channelIndex("B"),
-                       std::max(working.channelIndex("A"), working.channelIndex("alpha"))};
-    const float gain = static_cast<float>(std::exp2(req.exposure));
-    for (int y = r.y0; y < r.y1; ++y) {
-        const float* in = working.pixel(r.x0, y);
-        float* out = show.pixel(r.x0, y);
-        for (int x = 0; x < r.width(); ++x, in += working.numChannels(), out += 3) {
-            if (req.channel == 0) {
-                for (int c = 0; c < 3; ++c) out[c] = (ch[c] >= 0 ? in[ch[c]] : 0.0f) * gain;
-            } else {
-                const int src = ch[req.channel - 1];
-                const float v = src >= 0 ? in[src] : 0.0f;
-                out[0] = out[1] = out[2] = req.channel == 4 ? v : v * gain;  // alpha: as is
-            }
-        }
-    }
-    if (req.channel != 4) puke::ColorConfig::current()->convertToDisplay(show, req.display, req.view);
-
     QImage img(r.width(), r.height(), QImage::Format_RGB32);
-    for (int y = r.y0; y < r.y1; ++y) {
-        const float* in = show.pixel(r.x0, y);
-        auto* line = reinterpret_cast<QRgb*>(img.scanLine(y - r.y0));
-        for (int x = 0; x < r.width(); ++x, in += 3) {
-            auto b = [](float v) { return std::isfinite(v) ? int(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f) : 0; };
-            line[x] = qRgb(b(in[0]), b(in[1]), b(in[2]));
-        }
+    const std::uint8_t* in = rgb.data();
+    for (int y = 0; y < r.height(); ++y) {
+        auto* line = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < r.width(); ++x, in += 3) line[x] = qRgb(in[0], in[1], in[2]);
     }
     return img;
 }

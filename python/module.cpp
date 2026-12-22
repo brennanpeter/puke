@@ -35,6 +35,7 @@
 #include <string>
 
 #include "puke/color/ColorConfig.h"
+#include "puke/color/Display.h"
 #include "puke/engine/Engine.h"
 #include "puke/engine/Snapshot.h"
 #include "puke/graph/Graph.h"
@@ -179,6 +180,28 @@ PYBIND11_MODULE(puke, m) {
 
     m.def("node_types", &puke::nodeTypes, "Every node type Graph.create() accepts.");
 
+    m.def(
+        "preview_png",
+        [](const Image& image, const std::string& display, const std::string& view, double exposure,
+           const std::string& channel) {
+            static const char* names[] = {"rgb", "r", "g", "b", "a"};
+            int pick = -1;
+            for (int i = 0; i < 5; ++i)
+                if (channel == names[i]) pick = i;
+            if (pick < 0) throw Error("preview_png: channel must be rgb, r, g, b or a, not '" + channel + "'");
+            puke::DisplaySettings s{display, view, exposure, static_cast<puke::DisplaySettings::Channel>(pick)};
+            std::vector<std::uint8_t> png;
+            {
+                py::gil_scoped_release nogil;
+                png = puke::encodePng(image.region().width(), image.region().height(), puke::toDisplay8(image, s));
+            }
+            return py::bytes(reinterpret_cast<const char*>(png.data()), png.size());
+        },
+        "image"_a, "display"_a = "", "view"_a = "", "exposure"_a = 0.0, "channel"_a = "rgb",
+        "A rendered (working-space) image as PNG bytes, looking as it does in puke's viewer: exposure in "
+        "stops, then the OCIO display and view (empty: the config's defaults). channel: rgb, or r, g, b or "
+        "a shown as gray.");
+
     // ------------------------------------------------------------ Box
 
     py::class_<Box>(m, "Box", R"(Half-open integer pixel region [x0, x1) x [y0, y1).
@@ -232,6 +255,43 @@ without copying. Array index [row, col] is pixel (region.x0 + col, region.y0 + r
         .def_property_readonly("width", [](const Image& i) { return i.region().width(); })
         .def_property_readonly("height", [](const Image& i) { return i.region().height(); })
         .def("channel_index", &Image::channelIndex, "name"_a, "Index of a channel, or -1 if absent.")
+        .def(
+            "stats",
+            [](const Image& img) {
+                const int nc = img.numChannels();
+                std::vector<double> lo(nc, std::numeric_limits<double>::infinity()), hi(nc, -lo[0]), sum(nc, 0.0);
+                std::vector<long long> bad(nc, 0);
+                const Box& r = img.region();
+                {
+                    py::gil_scoped_release nogil;
+                    for (int y = r.y0; y < r.y1; ++y) {
+                        const float* p = img.pixel(r.x0, y);
+                        for (int x = 0; x < r.width(); ++x)
+                            for (int c = 0; c < nc; ++c, ++p) {
+                                if (!std::isfinite(*p)) {
+                                    ++bad[c];
+                                    continue;
+                                }
+                                lo[c] = std::min(lo[c], double(*p));
+                                hi[c] = std::max(hi[c], double(*p));
+                                sum[c] += *p;
+                            }
+                    }
+                }
+                py::dict out;
+                const double n = double(r.area());
+                for (int c = 0; c < nc; ++c) {
+                    py::dict d;
+                    const double good = n - double(bad[c]);
+                    d["min"] = good > 0 ? lo[c] : 0.0;
+                    d["max"] = good > 0 ? hi[c] : 0.0;
+                    d["mean"] = good > 0 ? sum[c] / good : 0.0;
+                    d["nonfinite"] = bad[c];
+                    out[py::str(img.channels()[c])] = d;
+                }
+                return out;
+            },
+            "Per channel: min, max and mean of the finite values, and how many aren't finite (NaN, inf).")
         .def(
             "pixel",
             [](const Image& img, int x, int y) {
@@ -329,7 +389,14 @@ may keep editing it. One Engine renders one thing at a time.)")
 
 Parameters work like a dict: node["gain"] = 1.2, node["gain"], "gain" in node.
 Values are bool, int, float, str, or a sequence of 2 (Vec2) or 4 (Color) numbers.)")
-        .def_property_readonly("name", [](const NodeRef& n) { return n.get().name(); })
+        .def_property(
+            "name", [](const NodeRef& n) { return n.get().name(); },
+            [](const NodeRef& n, const std::string& name) { n.graph->rename(n.get(), name); },
+            "Unique in its graph. Setting it renames the node (Error if the name is taken or empty).")
+        .def_property_readonly("description", [](const NodeRef& n) { return n.get().description(); },
+                               "What this kind of node does, in a sentence or two.")
+        .def("input_label", [](const NodeRef& n, int i) { return n.get().inputLabel(i); }, "index"_a,
+             "Input `index`'s short name (Merge: \"B\", \"A\"), or \"\".")
         .def_property_readonly("type", [](const NodeRef& n) { return std::string(n.get().typeName()); })
         .def_property_readonly("id", [](const NodeRef& n) { return n.get().id(); })
         .def_property_readonly("graph", [](const NodeRef& n) { return n.graph; })
@@ -539,6 +606,10 @@ Color space names may also be OCIO roles ("scene_linear", "matte_paint").)")
         .def_property_readonly("working_space", &puke::ColorConfig::workingSpace)
         .def("has", &puke::ColorConfig::has, "name"_a)
         .def("resolve", &puke::ColorConfig::resolve, "name"_a, "The color space a name or role refers to.")
+        .def_property_readonly("displays", &puke::ColorConfig::displays)
+        .def_property_readonly("default_display", &puke::ColorConfig::defaultDisplay)
+        .def("views", &puke::ColorConfig::views, "display"_a)
+        .def("default_view", &puke::ColorConfig::defaultView, "display"_a)
         .def("__repr__", [](const puke::ColorConfig& c) { return "<ColorConfig '" + c.source() + "'>"; });
 
     // ------------------------------------------------------------ Graph

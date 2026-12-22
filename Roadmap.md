@@ -115,6 +115,11 @@ Key decisions:
   plugin draws over the viewer with OpenGL (offscreen, composited; skipped
   where no OpenGL context can be made) and gets pen and key events first;
   values it sets are undoable edits.
+- [x] **MCP server** (`python/puke_mcp.py`) for AI assistants, on the
+  Python module: node types with descriptions and parameter hints, graph
+  edits with undo, previews through the viewer's display transform
+  (`toDisplay8`, shared with the GUI), pixel statistics, projects and
+  Write renders; file access limited to chosen folders.
 
 ## Next
 
@@ -132,6 +137,12 @@ In planned order. Items further down are less settled.
 - Done: the viewer caches the range's frames ahead in the background,
   and an edit drops only the cached frames it changes (each is kept with
   the engine's render key, `Engine::renderKey`).
+
+### 2. MCP in the GUI
+The MCP server working on the project open in puke_gui, so you watch an
+assistant's edits appear in the node graph and can undo them like your
+own: a local socket in the GUI, with edits made on the GUI thread through
+Document (and its undo stack), and previews from the viewer's settings.
 
 ### Later
 - Sub-frame sampling for motion blur and retiming (curves already

@@ -27,6 +27,9 @@ namespace puke {
 // centred half a pixel inside the outline.
 class RotoNode : public Node {
 public:
+    std::string description() const override {
+        return "Draws a filled shape (SVG path data, animatable) as a matte, with feather, optionally over an input image.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Roto"; }

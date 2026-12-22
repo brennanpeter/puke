@@ -514,5 +514,51 @@ class ProjectTests(TempDirTest):
             puke.Graph.load(self.path("missing.puke"))
 
 
+class ForAssistantsTest(unittest.TestCase):
+    """What the MCP server relies on: descriptions, input labels, renaming,
+    previews and statistics."""
+
+    def test_descriptions_and_labels(self):
+        g = puke.Graph()
+        for t in puke.node_types():
+            try:
+                n = g.create(t)
+            except puke.Error:  # the OFX test plugins that are broken on purpose
+                continue
+            self.assertTrue(n.description, f"{t} has no description")
+        m = g.create("Merge")
+        self.assertEqual([m.input_label(0), m.input_label(1)], ["B", "A"])
+        self.assertEqual(g.create("Grade").input_label(0), "")
+
+    def test_rename(self):
+        g = puke.Graph()
+        a, b = g.create("Grade", "A"), g.create("Grade", "B")
+        g.connect(a, b)
+        a.name = "Lift"
+        self.assertIs(g.find("A"), None)
+        self.assertEqual(b.input(0).name, "Lift")
+        with self.assertRaises(puke.Error):
+            a.name = "B"
+
+    def test_preview_and_stats(self):
+        g = puke.Graph()
+        c = g.create("Constant", color=(0.18, 0.18, 0.18, 0.5), format="custom", size=(20, 10))
+        img = puke.Engine().render(c)
+        png = puke.preview_png(img)
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">II", png[16:24]), (20, 10))
+        self.assertNotEqual(puke.preview_png(img, exposure=2), png)
+        self.assertNotEqual(puke.preview_png(img, channel="a"), png)
+        with self.assertRaisesRegex(puke.Error, "channel must be"):
+            puke.preview_png(img, channel="z")
+        config = puke.ColorConfig.current()
+        self.assertIn(config.default_display, config.displays)
+        with self.assertRaises(puke.Error):
+            puke.preview_png(img, display="No such display")
+        st = img.stats()
+        self.assertAlmostEqual(st["R"]["mean"], 0.18, places=6)
+        self.assertEqual((st["A"]["min"], st["A"]["max"], st["A"]["nonfinite"]), (0.5, 0.5, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

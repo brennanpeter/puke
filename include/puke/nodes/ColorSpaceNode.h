@@ -15,6 +15,9 @@ namespace puke {
 // the input's data window are converted, so the data window is unchanged.
 class ColorSpaceNode : public Node {
 public:
+    std::string description() const override {
+        return "Converts the image from one OCIO color space (or role) to another, like Nuke's OCIOColorSpace.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "ColorSpace"; }
