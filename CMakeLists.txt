@@ -47,6 +47,7 @@ add_library(puke_core
     src/nodes/BlurNode.cpp
     src/project/Project.cpp
     src/color/ColorConfig.cpp
+    src/color/Display.cpp
     src/ofx/OfxHost.cpp
     src/ofx/OfxNode.cpp
     src/ofx/Overlay.cpp
@@ -189,6 +190,12 @@ if(PUKE_PYTHON)
             target_compile_options(puke_python PRIVATE -Wall -Wextra -Wpedantic)
         endif()
 
+        # The MCP server, through a real MCP client (skipped without the MCP SDK).
+        add_test(NAME mcp
+                 COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mcp.py
+                         ${CMAKE_CURRENT_SOURCE_DIR}/python/puke_mcp.py ${CMAKE_CURRENT_BINARY_DIR}/python
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+        set_tests_properties(mcp PROPERTIES ENVIRONMENT "OCIO=" SKIP_RETURN_CODE 77 TIMEOUT 120)
         add_test(NAME python
                  COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python.py
                  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})

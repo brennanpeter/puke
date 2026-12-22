@@ -22,6 +22,9 @@ namespace puke {
 // kernel; outside it the image is black, so edges darken as in Nuke.
 class BlurNode : public Node {
 public:
+    std::string description() const override {
+        return "Blurs the image (gaussian or box filter), by a size in pixels across and down.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Blur"; }

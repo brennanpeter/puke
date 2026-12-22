@@ -25,6 +25,9 @@ namespace puke {
 // input 2's when a channel is taken from it.
 class ShuffleNode : public Node {
 public:
+    std::string description() const override {
+        return "Rearranges channels: each output channel comes from a channel of the input, a constant, or a channel of a second input.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Shuffle"; }

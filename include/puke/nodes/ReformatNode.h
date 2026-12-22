@@ -28,6 +28,9 @@ namespace puke {
 // (the filter doesn't widen yet).
 class ReformatNode : public Node {
 public:
+    std::string description() const override {
+        return "Resizes the image to another format (the project's or a custom size), fitting it by width, height, fit, fill, distort or not at all.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Reformat"; }

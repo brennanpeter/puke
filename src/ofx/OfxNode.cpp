@@ -117,6 +117,14 @@ void OfxNode::appendHash(Hasher& h, const RenderContext&) const {
         .add(std::string_view(plugin_.context));
 }
 
+std::string OfxNode::description() const {
+    const Effect* d = plugin_.descriptor.get();
+    if (!d) return {};
+    const std::string label = d->getString(kOfxPropLabel, 0, plugin_.identifier);
+    const std::string text = d->getString(kOfxPropPluginDescription, 0, "");
+    return text.empty() ? "OpenFX plugin: " + label + "." : label + " (OpenFX plugin): " + text;
+}
+
 std::vector<ParamSpec> OfxNode::paramSpecs() const {
     using Kind = ParamSpec::Kind;
     std::vector<ParamSpec> out;

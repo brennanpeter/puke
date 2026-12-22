@@ -32,6 +32,8 @@ public:
     const char* typeName() const override { return typeName_.c_str(); }
     int maxInputs() const override { return static_cast<int>(inputClips_.size()); }
     bool inputOptional(int index) const override;
+    // The plugin's label and its own description.
+    std::string description() const override;
     std::string inputLabel(int index) const override {
         return index >= 0 && index < maxInputs() ? inputClips_[index]->name : std::string();
     }

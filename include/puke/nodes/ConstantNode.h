@@ -17,6 +17,9 @@ namespace puke {
 // The data window is the display window: the frame, nothing outside it.
 class ConstantNode : public Node {
 public:
+    std::string description() const override {
+        return "A solid color filling a whole frame (the project format, or a custom size). No inputs.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Constant"; }

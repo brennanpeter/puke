@@ -35,7 +35,9 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   - Proxy resolution.
   - Playback with a frame cache.
   - Rendering of Write nodes.
-- **Tests**: unit, golden-image, CLI, Python and GUI tests, run with
+- **AI assistants**: an MCP server, so an assistant like Claude can build,
+  look at and render comps with you.
+- **Tests**: unit, golden-image, CLI, Python, MCP and GUI tests, run with
   `ctest`.
 
 ## Building
@@ -153,6 +155,29 @@ for frame in range(1001, 1011):
     write.execute(engine, frame)
 ```
 
+### With an AI assistant (MCP)
+
+`python/puke_mcp.py` is an [MCP](https://modelcontextprotocol.io) server:
+it lets an AI assistant such as Claude build and inspect comps with you.
+The assistant can see what node types there are and what their
+parameters do. It can create and connect nodes, set values and keys,
+look at rendered previews (as puke's viewer shows them) and exact pixel
+statistics, undo, save `.puke` projects you open in the GUI, and render
+Write nodes.
+
+It needs the MCP Python SDK (`pip install mcp`; versions 1.x and 2.x both
+work). Then, for Claude Code:
+
+```sh
+claude mcp add puke -- python3 /path/to/puke/python/puke_mcp.py --root ~/shots
+```
+
+`--root` is a folder the assistant may use (repeat it for more; the
+default is the folder it starts in). It can't read or write files
+outside them. `--project shot.puke` opens a project to start from. If the
+script isn't next to puke's `build` folder, set `PYTHONPATH` to
+`build/python`.
+
 ### OpenFX plugins
 
 puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
@@ -166,6 +191,7 @@ puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
 | `gui/` | the Qt GUI |
 | `tools/puke_render.cpp` | the command-line renderer |
 | `python/module.cpp` | the Python bindings |
+| `python/puke_mcp.py` | the MCP server for AI assistants |
 | `tests/` | tests, golden images and OFX test plugins |
 | `third_party/openfx/` | the OpenFX headers |
 

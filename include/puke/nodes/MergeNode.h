@@ -31,6 +31,9 @@ namespace puke {
 // reads as zero there; an input with no alpha is treated as alpha 0.
 class MergeNode : public Node {
 public:
+    std::string description() const override {
+        return "Combines two images with a compositing operation (over by default). Input B is the background, A the foreground.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Merge"; }

@@ -25,6 +25,9 @@ namespace puke {
 // with the scale yet (needs filter footprints or mipmaps). Motion blur.
 class TransformNode : public Node {
 public:
+    std::string description() const override {
+        return "Translates, rotates and scales the image around a center point.";
+    }
     using Node::Node;
 
     const char* typeName() const override { return "Transform"; }

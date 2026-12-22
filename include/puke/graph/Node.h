@@ -138,6 +138,9 @@ public:
     virtual bool inputOptional(int /*index*/) const { return false; }
     // A short name for an input, for node graph editors ("B", "Mask"). Default: none.
     virtual std::string inputLabel(int /*index*/) const { return {}; }
+    // What this node does, in a sentence or two: for tooltips, help, and
+    // AI assistants choosing nodes. Default: none.
+    virtual std::string description() const { return {}; }
     void setInput(int index, Node* node);  // nullptr disconnects
     Node* input(int index) const;
     // Like input(), but throws if unconnected.
