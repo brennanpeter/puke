@@ -63,6 +63,11 @@ inline constexpr int kProjectFormatVersion = 1;
 
 std::string projectToJson(const Graph& graph);
 
+// One parameter value written as JSON, the way project files store them:
+// true, 2, 0.5, "text", [x, y] (Vec2) or [r, g, b, a] (Color). Throws
+// Error naming `key` and `source` for anything else.
+ParamValue paramFromJsonText(const std::string& key, const std::string& json, const std::string& source = "value");
+
 // Just some of a graph's nodes, as a project (for copy and paste): the same
 // format, with connections to nodes outside the set left unconnected.
 std::string nodesToJson(const Graph& graph, const std::vector<const Node*>& nodes);

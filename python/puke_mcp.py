@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
 """An MCP server for puke: lets an AI assistant build and inspect comps.
 
-It runs headless on top of the `puke` Python module. It holds one project
-(a node graph) in memory, which the assistant edits with tools, looks at
-with rendered previews, and saves as a .puke file you can open in puke_gui.
+Two ways to run it:
 
-    python3 puke_mcp.py [--root DIR ...] [--project shot.puke]
+- On its own (headless): it holds one project in memory, which the
+  assistant edits with tools, looks at with rendered previews, and saves
+  as a .puke file you open in puke_gui.
+
+      python3 puke_mcp.py [--root DIR ...] [--project shot.puke]
+
+- With puke_gui (--gui): it works on the project open in puke_gui, so you
+  watch the assistant's edits appear in the node graph and can undo them
+  like your own. Turn on Assistant > Listen for AI assistants in puke_gui
+  (or start it with --listen).
+
+      python3 puke_mcp.py --gui [--root DIR ...]
 
 --root: a folder the assistant may read images from and write files to
 (repeatable; default: the current folder). Paths outside every root are
@@ -14,7 +23,7 @@ listing.
 
 Claude Code:
 
-    claude mcp add puke -- python3 /path/to/puke/python/puke_mcp.py --root ~/shots
+    claude mcp add puke -- python3 /path/to/puke/python/puke_mcp.py --gui --root ~/shots
 
 The `puke` module must be importable: set PYTHONPATH to puke's
 build/python folder, or leave it, if this file is still in puke's source
@@ -25,10 +34,13 @@ from __future__ import annotations
 
 import argparse
 import functools
+import json
 import math
 import os
 import re
+import socket
 import sys
+import threading
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -61,22 +73,307 @@ graph of nodes: images flow from a node's inputs to its output.
 - Colors are [r, g, b, a]; vec2 values are [x, y].
 - Look at your work: view renders a node as you'd see it in puke's viewer.
   image_info and pixel_stats give exact numbers.
-- Every edit can be undone with undo. Save with save_project; the user
-  opens the .puke file in puke_gui.
+- Every edit can be undone with undo. Save with save_project.
+- get_graph says whether you're working in puke_gui with the user
+  ("live": true). Then they see each edit as you make it and can undo it
+  themselves; your undo only undoes your own edits. show puts a node in
+  their viewer. Don't discard their unsaved changes without asking.
+  Otherwise the project is yours alone, and the user opens the saved .puke
+  file in puke_gui.
 """
 
 
-class Session:
-    """The project being edited, and what's allowed."""
+def default_socket() -> str:
+    """Where puke_gui listens (AssistantServer::socketPath looks in the same places)."""
+    if os.environ.get("PUKE_SOCKET"):
+        return os.environ["PUKE_SOCKET"]
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime and os.path.isdir(runtime):
+        return os.path.join(runtime, "puke.sock")
+    return f"/tmp/puke-{os.environ.get('USER') or os.getuid()}.sock"
 
-    def __init__(self, roots: list[Path]):
-        self.roots = [r.resolve() for r in roots]
+
+class LocalBackend:
+    """A project of the server's own, in memory: edits with undo history."""
+
+    live = False
+
+    def __init__(self) -> None:
         self.graph = puke.Graph()
         self.path: Path | None = None
-        self.engine = puke.Engine()
         self.history: list[str] = []  # project text before each edit
 
-    # --- paths
+    def project(self) -> Any:
+        return self.graph
+
+    def state(self) -> dict[str, Any]:
+        return {"project_file": str(self.path) if self.path else None}
+
+    def display(self) -> dict[str, Any]:
+        return {"display": "", "view": "", "exposure": 0.0}
+
+    def default_frame(self) -> float:
+        return float(self.graph.frame_range[0])
+
+    def node(self, name: str) -> Any:
+        n = self.graph.find(name)
+        if n is None:
+            names = ", ".join(x.name for x in self.graph.nodes) or "none"
+            raise ValueError(f"no node called {name!r} (nodes: {names})")
+        return n
+
+    def _edit(self, fn, *args):
+        """Runs an edit; if it fails part way, the project is as it was."""
+        self.history.append(self.graph.to_json())
+        del self.history[:-100]
+        try:
+            return fn(*args)
+        except Exception:
+            self.graph = puke.Graph.from_json(self.history.pop())
+            raise
+
+    def create_node(self, type, name, inputs, params, position) -> str:
+        def go():
+            n = self.graph.create(type, name)
+            for i, src in enumerate(inputs or []):
+                if src is not None:
+                    self.graph.connect(self.node(src), n, i)
+            for k, v in (params or {}).items():
+                n[k] = v
+            if position is not None:
+                n.position = tuple(position)
+            else:  # below its first input, else right of everything
+                first = next((i for i in n.inputs if i is not None and i.position is not None), None)
+                if first is not None:
+                    n.position = (first.position[0], first.position[1] + 80)
+                else:
+                    placed = [m.position for m in self.graph.nodes if m.position is not None and m is not n]
+                    n.position = (max((p[0] for p in placed), default=-150) + 150, 0)
+            return n.name
+
+        return self._edit(go)
+
+    def set_params(self, node, params) -> None:
+        def go():
+            n = self.node(node)
+            for k, v in params.items():
+                n[k] = v
+
+        self._edit(go)
+
+    def reset_params(self, node, names) -> None:
+        self._edit(lambda: [self.node(node).clear(k) for k in names])
+
+    def set_keys(self, node, param, keys, interpolation) -> None:
+        def go():
+            n = self.node(node)
+            for frame, value in keys:
+                n.set_key(param, float(frame), value, interpolation)
+
+        self._edit(go)
+
+    def connect(self, source, target, input) -> None:
+        self._edit(lambda: self.graph.connect(self.node(source), self.node(target), input))
+
+    def disconnect(self, target, input) -> None:
+        self._edit(lambda: self.graph.disconnect(self.node(target), input))
+
+    def rename_node(self, node, new_name) -> None:
+        def go():
+            self.node(node).name = new_name
+
+        self._edit(go)
+
+    def delete_node(self, node) -> list[str]:
+        def go():
+            n = self.node(node)
+            users = [u.name for u in self.graph.consumers(n)]
+            self.graph.remove(n)
+            return users
+
+        return self._edit(go)
+
+    def set_project(self, first_frame, last_frame, fps, width, height) -> None:
+        def go():
+            g = self.graph
+            first, last = g.frame_range
+            first = first if first_frame is None else first_frame
+            last = last if last_frame is None else last_frame
+            if last < first:
+                raise ValueError("the last frame is before the first")
+            g.frame_range = (first, last)
+            if fps is not None:
+                g.fps = fps
+            w, h = g.format
+            g.format = (w if width is None else width, h if height is None else height)
+
+        self._edit(go)
+
+    def undo(self) -> str:
+        if not self.history:
+            raise ValueError("nothing to undo")
+        self.graph = puke.Graph.from_json(self.history.pop())
+        return f"undone ({len(self.history)} more can be)"
+
+    def show(self, node, frame) -> str:
+        raise ValueError("there's no puke_gui to show it in: this server runs on its own (start it with --gui)")
+
+    def new_project(self, discard_changes) -> None:
+        self._edit(lambda: None)  # so undo brings the old one back
+        self.graph, self.path = puke.Graph(), None
+
+    def load_project(self, path, discard_changes) -> None:
+        g = puke.Graph.load(str(path))
+        self._edit(lambda: None)
+        self.graph, self.path = g, Path(path)
+
+    def save_project(self, path) -> str:
+        p = Path(path) if path else self.path
+        if p is None:
+            raise ValueError("no file yet: give a path ending in .puke")
+        self.graph.save(str(p))
+        self.path = p
+        return str(p)
+
+
+class GuiBackend:
+    """The project open in puke_gui, over its assistant socket. Edits go to
+    puke_gui (undoable there); reading and rendering use a copy of its
+    project, fetched again whenever it has changed."""
+
+    live = True
+
+    def __init__(self, path: str):
+        self.path = path
+        self.sock: socket.socket | None = None
+        self.buffer = b""
+        self.next_id = 0
+        self.lock = threading.Lock()
+        self.cache_key: tuple | None = None
+        self.mirror: Any = None
+        self.last: dict[str, Any] = {}
+
+    def call(self, method: str, **params) -> Any:
+        with self.lock:
+            for attempt in (1, 2):  # once more on a fresh connection (puke_gui restarted, say)
+                try:
+                    if self.sock is None:
+                        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                        self.sock.settimeout(60)
+                        self.sock.connect(self.path)
+                        self.buffer = b""
+                    self.next_id += 1
+                    msg = {"id": self.next_id, "method": method, "params": params}
+                    self.sock.sendall((json.dumps(msg) + "\n").encode())
+                    while b"\n" not in self.buffer:
+                        chunk = self.sock.recv(1 << 20)
+                        if not chunk:
+                            raise ConnectionError("puke_gui closed the connection")
+                        self.buffer += chunk
+                    line, self.buffer = self.buffer.split(b"\n", 1)
+                    reply = json.loads(line)
+                    break
+                except (OSError, ConnectionError) as e:
+                    if self.sock is not None:
+                        self.sock.close()
+                    self.sock = None
+                    if attempt == 2 or isinstance(e, (FileNotFoundError, ConnectionRefusedError)):
+                        raise ValueError(
+                            "can't reach puke_gui: ask the user to open it and turn on "
+                            f"Assistant > Listen for AI assistants ({e})"
+                        ) from e
+        if "error" in reply:
+            raise ValueError(reply["error"])
+        return reply.get("result")
+
+    def project(self) -> Any:
+        r = self.call("project")
+        self.last = r
+        key = (r["instance"], r["revision"])
+        if key != self.cache_key:
+            self.mirror = puke.Graph.from_json(r["json"])
+            self.cache_key = key
+        return self.mirror
+
+    def state(self) -> dict[str, Any]:
+        self.project()
+        r = self.last
+        return {"project_file": r["file"], "unsaved_changes": r["unsaved_changes"], "current_frame": r["frame"],
+                "viewed": r["viewed"], "selected": r["selected"]}
+
+    def display(self) -> dict[str, Any]:
+        self.project()
+        return {k: self.last[k] for k in ("display", "view", "exposure")}
+
+    def default_frame(self) -> float:
+        self.project()
+        return float(self.last["frame"])
+
+    def node(self, name: str) -> Any:
+        n = self.project().find(name)
+        if n is None:
+            names = ", ".join(x.name for x in self.mirror.nodes) or "none"
+            raise ValueError(f"no node called {name!r} (nodes: {names})")
+        return n
+
+    def create_node(self, type, name, inputs, params, position) -> str:
+        return self.call("create_node", type=type, name=name, inputs=inputs, params=params, position=position)["name"]
+
+    def set_params(self, node, params) -> None:
+        self.call("set_params", node=node, params=params)
+
+    def reset_params(self, node, names) -> None:
+        self.call("reset_params", node=node, names=names)
+
+    def set_keys(self, node, param, keys, interpolation) -> None:
+        self.call("set_keys", node=node, param=param, keys=keys, interpolation=interpolation)
+
+    def connect(self, source, target, input) -> None:
+        self.call("connect", source=source, target=target, input=input)
+
+    def disconnect(self, target, input) -> None:
+        self.call("disconnect", target=target, input=input)
+
+    def rename_node(self, node, new_name) -> None:
+        self.call("rename_node", node=node, new_name=new_name)
+
+    def delete_node(self, node) -> list[str]:
+        return self.call("delete_node", node=node)["users"]
+
+    def set_project(self, first_frame, last_frame, fps, width, height) -> None:
+        self.call("set_project", first_frame=first_frame, last_frame=last_frame, fps=fps, width=width, height=height)
+
+    def undo(self) -> str:
+        return "undone: " + self.call("undo")["undone"]
+
+    def show(self, node, frame) -> str:
+        self.call("show", node=node, frame=frame)
+        return "shown in puke_gui" + (f": {node}" if node else "") + (f" at frame {frame}" if frame is not None else "")
+
+    def new_project(self, discard_changes) -> None:
+        self.call("new_project", discard_changes=discard_changes)
+
+    def load_project(self, path, discard_changes) -> None:
+        self.call("load_project", path=str(path), discard_changes=discard_changes)
+
+    def save_project(self, path) -> str:
+        return self.call("save_project", path=str(path) if path else None)["file"]
+
+
+class Session:
+    """The backend, an engine for previews, and what's allowed."""
+
+    def __init__(self, roots: list[Path], backend: Any = None):
+        self.roots = [r.resolve() for r in roots]
+        self.backend = backend or LocalBackend()
+        self.engine = puke.Engine()
+
+    @property
+    def graph(self) -> Any:
+        return self.backend.project()
+
+    def node(self, name: str) -> Any:
+        return self.backend.node(name)
 
     def check_path(self, path: str, what: str = "path") -> Path:
         """`path` made absolute, if it's inside a root; ValueError if not."""
@@ -88,31 +385,19 @@ class Session:
             raise ValueError(f"{what} {path!r} is outside the allowed folders: {', '.join(map(str, self.roots))}")
         return resolved
 
-    # --- edits
-
-    def checkpoint(self) -> None:
-        self.history.append(self.graph.to_json())
-        del self.history[:-100]
-
-    def node(self, name: str) -> Any:
-        n = self.graph.find(name)
-        if n is None:
-            names = ", ".join(x.name for x in self.graph.nodes) or "none"
-            raise ValueError(f"no node called {name!r} (nodes: {names})")
-        return n
-
-    def file_params(self, node: Any) -> set[str]:
-        return {s["name"] for s in node.param_specs if s["kind"] == "file"}
-
-    def set_params(self, node: Any, params: dict[str, Any]) -> None:
-        files = self.file_params(node)
+    def checked(self, node_type: str, who: str, params: dict[str, Any] | None) -> dict[str, Any]:
+        """`params` with file parameters made absolute and checked against the roots."""
+        if not params:
+            return {}
+        files = {p["name"] for p in puke.Graph().create(node_type).param_specs if p["kind"] == "file"}
+        out = dict(params)
         for key, value in params.items():
             if key in files and isinstance(value, str) and value:
-                value = str(self.check_path(value, f"{node.name}.{key}"))
-            node[key] = value
+                out[key] = str(self.check_path(value, f"{who}.{key}"))
+        return out
 
-    def context(self, frame: float | None) -> float:
-        return float(self.graph.frame_range[0] if frame is None else frame)
+    def frame(self, frame: float | None) -> float:
+        return self.backend.default_frame() if frame is None else float(frame)
 
 
 def summarize(node: Any) -> dict[str, Any]:
@@ -240,10 +525,11 @@ def build_server(session: Session) -> MCPServer:
     @mcp.tool()
     def get_graph() -> dict[str, Any]:
         """The whole project: settings, and every node with its inputs and the parameters set on it
-        (anything not listed is at its default)."""
+        (anything not listed is at its default). "live": working in puke_gui with the user."""
         g = s.graph
         return {
-            "project_file": str(s.path) if s.path else None,
+            "live": s.backend.live,
+            **s.backend.state(),
             "frame_range": list(g.frame_range),
             "fps": g.fps,
             "format": list(g.format),
@@ -259,14 +545,8 @@ def build_server(session: Session) -> MCPServer:
         height: int | None = None,
     ) -> dict[str, Any]:
         """Changes the project's frame range, fps and format (frame size). Leave out what stays."""
-        s.checkpoint()
+        s.backend.set_project(first_frame, last_frame, fps, width, height)
         g = s.graph
-        first, last = g.frame_range
-        g.frame_range = (first if first_frame is None else first_frame, last if last_frame is None else last_frame)
-        if fps is not None:
-            g.fps = fps
-        w, h = g.format
-        g.format = (w if width is None else width, h if height is None else height)
         return {"frame_range": list(g.frame_range), "fps": g.fps, "format": list(g.format)}
 
     @mcp.tool()
@@ -279,108 +559,62 @@ def build_server(session: Session) -> MCPServer:
     ) -> dict[str, Any]:
         """Creates a node. inputs: node names for its inputs in order (None leaves one empty; for a
         Merge, [B, A]). params: parameter values. position: [x, y] in the node graph (default: below
-        its first input), so the graph is tidy when opened in puke_gui."""
-        s.checkpoint()
-        try:
-            n = s.graph.create(type, name)
-            for i, src in enumerate(inputs or []):
-                if src is not None:
-                    s.graph.connect(s.node(src), n, i)
-            s.set_params(n, params or {})
-            if position is not None:
-                n.position = tuple(position)
-            else:
-                first = next((i for i in n.inputs if i is not None and i.position is not None), None)
-                if first is not None:
-                    x, y = first.position
-                    n.position = (x, y + 80)
-                else:
-                    placed = [m.position for m in s.graph.nodes if m.position is not None]
-                    n.position = (max((p[0] for p in placed), default=-150) + 150, 0)
-        except Exception:
-            s.graph = puke.Graph.from_json(s.history.pop())
-            raise
-        return summarize(n)
+        its first input), so the graph stays tidy."""
+        made = s.backend.create_node(type, name, inputs, s.checked(type, name or type, params), position)
+        return summarize(s.node(made))
 
     @mcp.tool()
     def set_params(node: str, params: dict[str, Any]) -> dict[str, Any]:
         """Sets parameter values on a node. Setting an animated parameter removes its animation."""
-        s.checkpoint()
-        try:
-            s.set_params(s.node(node), params)
-        except Exception:
-            s.graph = puke.Graph.from_json(s.history.pop())
-            raise
+        s.backend.set_params(node, s.checked(s.node(node).type, node, params))
         return summarize(s.node(node))
 
     @mcp.tool()
     def reset_params(node: str, names: list[str]) -> dict[str, Any]:
         """Puts parameters back to their defaults (removing any animation)."""
-        s.checkpoint()
-        n = s.node(node)
-        for k in names:
-            n.clear(k)
-        return summarize(n)
+        s.backend.reset_params(node, names)
+        return summarize(s.node(node))
 
     @mcp.tool()
     def set_keys(node: str, param: str, keys: list[list[Any]], interpolation: str = "smooth") -> dict[str, Any]:
         """Animates a parameter: keys are [frame, value] pairs (added to any keys already there).
         interpolation: smooth, linear or constant."""
-        s.checkpoint()
-        try:
-            n = s.node(node)
-            for frame, value in keys:
-                n.set_key(param, float(frame), value, interpolation)
-        except Exception:
-            s.graph = puke.Graph.from_json(s.history.pop())
-            raise
-        return {"node": node, "param": param, "keys": n.keys(param)}
+        s.backend.set_keys(node, param, keys, interpolation)
+        return {"node": node, "param": param, "keys": s.node(node).keys(param)}
 
     @mcp.tool()
     def connect(source: str, target: str, input: int = 0) -> dict[str, Any]:
         """Feeds node `source` into input `input` of node `target` (Merge: 0 is B, 1 is A)."""
-        s.checkpoint()
-        try:
-            s.graph.connect(s.node(source), s.node(target), input)
-        except Exception:
-            s.history.pop()
-            raise
+        s.backend.connect(source, target, input)
         return summarize(s.node(target))
 
     @mcp.tool()
     def disconnect(target: str, input: int = 0) -> dict[str, Any]:
         """Leaves input `input` of node `target` empty."""
-        s.checkpoint()
-        s.graph.disconnect(s.node(target), input)
+        s.backend.disconnect(target, input)
         return summarize(s.node(target))
 
     @mcp.tool()
     def rename_node(node: str, new_name: str) -> dict[str, Any]:
         """Renames a node (names are unique)."""
-        s.checkpoint()
-        try:
-            s.node(node).name = new_name
-        except Exception:
-            s.history.pop()
-            raise
+        s.backend.rename_node(node, new_name)
         return summarize(s.node(new_name))
 
     @mcp.tool()
     def delete_node(node: str) -> str:
         """Deletes a node. Nodes that used it have that input left empty."""
-        s.checkpoint()
-        n = s.node(node)
-        users = [u.name for u in s.graph.consumers(n)]
-        s.graph.remove(n)
+        users = s.backend.delete_node(node)
         return f"deleted {node}" + (f"; inputs now empty on {', '.join(users)}" if users else "")
 
     @mcp.tool()
     def undo() -> str:
-        """Undoes the last edit (up to 100)."""
-        if not s.history:
-            return "nothing to undo"
-        s.graph = puke.Graph.from_json(s.history.pop())
-        return f"undone ({len(s.history)} more can be)"
+        """Undoes your last edit. In puke_gui, only your own edits: not the user's."""
+        return s.backend.undo()
+
+    @mcp.tool()
+    def show(node: str | None = None, frame: int | None = None) -> str:
+        """In puke_gui: puts a node in the user's viewer (and selects it), and/or goes to a frame."""
+        return s.backend.show(node, frame)
 
     # ------------------------------------------------------------ looking
 
@@ -388,7 +622,7 @@ def build_server(session: Session) -> MCPServer:
     def image_info(node: str, frame: float | None = None) -> dict[str, Any]:
         """What a node outputs, without rendering: data window (where pixels are), display window
         (the frame), channels. Boxes are [x0, y0, x1, y1], y down, x1/y1 exclusive."""
-        i = s.engine.info(s.node(node), frame=s.context(frame))
+        i = s.engine.info(s.node(node), frame=s.frame(frame))
         return {"data_window": list(i.data_window), "display_window": list(i.display_window), "channels": i.channels}
 
     @mcp.tool(structured_output=False)  # a picture and a note, not JSON
@@ -398,13 +632,17 @@ def build_server(session: Session) -> MCPServer:
         region: list[int] | None = None,
         max_size: int = 768,
         channel: str = "rgb",
-        exposure: float = 0.0,
+        exposure: float | None = None,
     ) -> list[Any]:
         """Renders a node and shows it as puke's viewer would (OCIO display transform), scaled down to
         fit max_size pixels. region: [x0, y0, x1, y1] in full-size pixels to look closer (default: the
-        frame). channel: rgb, r, g, b or a (a shows alpha as gray). exposure: stops."""
+        frame). channel: rgb, r, g, b or a (a shows alpha as gray). exposure: stops. In puke_gui the
+        frame, display, view and exposure default to the user's viewer's."""
         n = s.node(node)
-        f = s.context(frame)
+        f = s.frame(frame)
+        shown = s.backend.display()
+        if exposure is not None:
+            shown["exposure"] = exposure
         full = s.engine.info(n, frame=f)
         box = puke.Box(*region) if region else full.display_window
         if box.empty():
@@ -414,7 +652,7 @@ def build_server(session: Session) -> MCPServer:
             math.floor(box.x0 * scale), math.floor(box.y0 * scale), math.ceil(box.x1 * scale), math.ceil(box.y1 * scale)
         )
         img = s.engine.render(n, region=proxy, frame=f, scale=scale)
-        png = puke.preview_png(img, exposure=exposure, channel=channel)
+        png = puke.preview_png(img, shown["display"], shown["view"], shown["exposure"], channel)
         note = (
             f"{node} at frame {f:g}: region {list(box)} shown at {img.width}x{img.height}"
             f" ({scale:.3g} of full size); data window {list(full.data_window)}, channels {full.channels}"
@@ -426,7 +664,7 @@ def build_server(session: Session) -> MCPServer:
         """Exact numbers: per channel min, max and mean over a region ([x0, y0, x1, y1]; default the
         frame), and how many values are NaN or infinite. A one-pixel region samples a pixel."""
         n = s.node(node)
-        f = s.context(frame)
+        f = s.frame(frame)
         box = puke.Box(*region) if region else s.engine.info(n, frame=f).display_window
         if box.area > 4096 * 4096:
             raise ValueError("region too big: at most 4096x4096 pixels")
@@ -447,31 +685,23 @@ def build_server(session: Session) -> MCPServer:
         return [f"(in {p})"] + dirs + collapse_sequences(files)
 
     @mcp.tool()
-    def new_project() -> str:
-        """Starts an empty project (undo brings the old one back)."""
-        s.checkpoint()
-        s.graph = puke.Graph()
-        s.path = None
+    def new_project(discard_changes: bool = False) -> str:
+        """Starts an empty project. In puke_gui, unsaved changes need discard_changes: ask the user
+        first (or save_project). On its own, undo brings the old project back."""
+        s.backend.new_project(discard_changes)
         return "new, empty project"
 
     @mcp.tool()
-    def load_project(path: str) -> dict[str, Any]:
-        """Opens a .puke project file (undo brings the previous project back)."""
-        p = s.check_path(path, "project")
-        g = puke.Graph.load(str(p))
-        s.checkpoint()
-        s.graph, s.path = g, p
+    def load_project(path: str, discard_changes: bool = False) -> dict[str, Any]:
+        """Opens a .puke project file. In puke_gui, unsaved changes need discard_changes: ask the user
+        first (or save_project)."""
+        s.backend.load_project(s.check_path(path, "project"), discard_changes)
         return get_graph()
 
     @mcp.tool()
     def save_project(path: str | None = None) -> str:
         """Saves the project as a .puke file (default: where it was loaded from or last saved)."""
-        if path is None and s.path is None:
-            raise ValueError("no file yet: give a path ending in .puke")
-        p = s.check_path(path, "project") if path else s.path
-        s.graph.save(str(p))
-        s.path = p
-        return f"saved {p}"
+        return "saved " + s.backend.save_project(s.check_path(path, "project") if path else None)
 
     @mcp.tool()
     def render_writes(
@@ -498,12 +728,17 @@ def build_server(session: Session) -> MCPServer:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", action="append", type=Path, help="a folder the assistant may use (repeatable)")
-    ap.add_argument("--project", type=Path, help="a .puke project to open")
+    ap.add_argument("--project", type=Path, help="a .puke project to open (on its own, without --gui)")
+    ap.add_argument("--gui", action="store_true", help="work on the project open in puke_gui")
+    ap.add_argument("--socket", help=f"puke_gui's socket (default: {default_socket()})")
     args = ap.parse_args(argv)
-    session = Session(args.root or [Path.cwd()])
+    if args.gui and args.project:
+        ap.error("--project is for working on its own: with --gui, open the project in puke_gui")
+    backend = GuiBackend(args.socket or default_socket()) if args.gui else LocalBackend()
+    session = Session(args.root or [Path.cwd()], backend)
     if args.project:
-        p = session.check_path(str(args.project), "project")
-        session.graph, session.path = puke.Graph.load(str(p)), p
+        backend.load_project(session.check_path(str(args.project), "project"), False)
+        backend.history.clear()
     build_server(session).run()
 
 

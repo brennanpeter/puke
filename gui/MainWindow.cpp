@@ -1,11 +1,15 @@
 #include "MainWindow.h"
 
+#include "AssistantServer.h"
+
 #include <QAction>
 #include <QCloseEvent>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMenuBar>
+#include <QSignalBlocker>
+#include <QLabel>
 #include <QMessageBox>
 #include <QSplitter>
 #include <QTabWidget>
@@ -178,6 +182,31 @@ MainWindow::MainWindow() {
     view->addAction("First frame", this, [this] { timeline_->goToStart(); });  // Home is the viewer's 1:1
     view->addAction("Last frame", this, [this] { timeline_->goToEnd(); });
 
+    // --- Assistant: AI assistants working on this project, through puke's
+    // MCP server (python/puke_mcp.py --gui). Off until asked for.
+    assistant_ = new AssistantServer(*doc_, *viewer_, this);
+    QMenu* assistantMenu = menuBar()->addMenu("&Assistant");
+    listenAction_ = assistantMenu->addAction("&Listen for AI assistants (MCP)");
+    listenAction_->setObjectName("actionAssistantListen");
+    listenAction_->setCheckable(true);
+    listenAction_->setToolTip("Let an assistant connected through puke_mcp.py --gui edit this project; "
+                              "its edits can be undone like yours");
+    connect(listenAction_, &QAction::toggled, this, &MainWindow::setAssistantListening);
+    connect(assistant_, &AssistantServer::nodeTouched, this, [this](puke::Node* n) { graph_->reveal(*n); });
+    assistantStatus_ = new QLabel;
+    assistantStatus_->setObjectName("assistantStatus");
+    statusBar()->addPermanentWidget(assistantStatus_);
+    connect(assistant_, &AssistantServer::statusChanged, this, [this] {
+        const int n = assistant_->clients();
+        assistantStatus_->setText(!assistant_->listening() ? QString()
+                                  : n == 0               ? "Assistant: listening"
+                                  : n == 1               ? "Assistant: connected"
+                                                         : QString("Assistant: %1 connected").arg(n));
+        assistantStatus_->setToolTip(assistant_->listening() ? AssistantServer::socketPath() : QString());
+        const QSignalBlocker block(listenAction_);
+        listenAction_->setChecked(assistant_->listening());
+    });
+
     connect(doc_, &Document::dirtyChanged, this, &MainWindow::updateTitle);
     connect(doc_, &Document::pathChanged, this, &MainWindow::updateTitle);
     connect(viewer_, &Viewer::renderFinished, this, [this](bool ok) {
@@ -190,10 +219,22 @@ MainWindow::MainWindow() {
     statusBar()->showMessage("Tab in the node graph creates a node; 1 views the selected node.", 8000);
 }
 
+void MainWindow::setAssistantListening(bool on) {
+    if (!on) return assistant_->stop();
+    QString error;
+    if (!assistant_->listen(&error)) {
+        statusBar()->showMessage(error, 10000);
+        const QSignalBlocker block(listenAction_);
+        listenAction_->setChecked(false);
+    }
+}
+
 MainWindow::~MainWindow() {
     // The views talk to the document to the end (a scene being cleared tells
     // it the selection changed), so they go first; Qt would otherwise delete
-    // the document first, as the oldest child.
+    // the document first, as the oldest child. The assistant server, which
+    // edits the document, goes before all of them.
+    delete assistant_;
     delete render_;
     delete takeCentralWidget();
     delete findChild<QDockWidget*>("propertiesDock");

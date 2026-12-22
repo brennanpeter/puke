@@ -209,6 +209,16 @@ Json nodesJson(const Graph& graph, Include include) {
 
 }  // namespace
 
+ParamValue paramFromJsonText(const std::string& key, const std::string& json, const std::string& source) {
+    Json j;
+    try {
+        j = Json::parse(json);
+    } catch (const Json::exception& e) {
+        throw Error(source + ": parameter '" + key + "': not JSON: " + e.what());
+    }
+    return paramFromJson(Where{source, {}}, key, j);
+}
+
 std::string projectToJson(const Graph& graph) {
     Json nodes = nodesJson(graph, [](const Node*) { return true; });
     Json doc{{"format", "puke"}, {"version", kProjectFormatVersion}};

@@ -120,6 +120,12 @@ Key decisions:
   edits with undo, previews through the viewer's display transform
   (`toDisplay8`, shared with the GUI), pixel statistics, projects and
   Write renders; file access limited to chosen folders.
+- [x] **MCP in the GUI** (`puke_mcp.py --gui`): puke_gui's AssistantServer
+  takes the MCP server's edits over a local socket (only while Assistant >
+  Listen is on), each through Document as one "Assistant: ..." undo step;
+  the assistant can only undo its own steps, can show nodes in the viewer,
+  previews with the viewer's frame and display settings, and needs leave
+  to discard unsaved changes.
 
 ## Next
 
@@ -137,12 +143,6 @@ In planned order. Items further down are less settled.
 - Done: the viewer caches the range's frames ahead in the background,
   and an edit drops only the cached frames it changes (each is kept with
   the engine's render key, `Engine::renderKey`).
-
-### 2. MCP in the GUI
-The MCP server working on the project open in puke_gui, so you watch an
-assistant's edits appear in the node graph and can undo them like your
-own: a local socket in the GUI, with edits made on the GUI thread through
-Document (and its undo stack), and previews from the viewer's settings.
 
 ### Later
 - Sub-frame sampling for motion blur and retiming (curves already

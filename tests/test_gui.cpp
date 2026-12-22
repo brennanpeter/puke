@@ -32,6 +32,9 @@
 #include "Document.h"
 #include "MainWindow.h"
 #include "NodeGraphView.h"
+#include <QLocalSocket>
+#include <nlohmann/json.hpp>
+#include "AssistantServer.h"
 #include "CurveEditor.h"
 #include "ProjectSettingsDialog.h"
 #include "PropertiesPanel.h"
@@ -1075,6 +1078,137 @@ int main(int argc, char** argv) {
             mouse(QEvent::MouseButtonRelease, {40, 50}, Qt::NoButton);
             CHECK(!point.hasParam("point"));
             doc.removeNode(point);
+        }
+
+        // --- An AI assistant working on the open project (AssistantServer).
+        {
+            AssistantServer& as = w.assistant();
+            QUndoStack& undo = doc.undoStack();
+            auto ask = [&](const std::string& line) { return nlohmann::json::parse(as.handle(line)); };
+            auto ok = [](const nlohmann::json& r) { return r.contains("result") && !r.contains("error"); };
+            doc.newDocument();
+            const auto hello = ask(R"({"id": 7, "method": "hello"})");
+            CHECK(hello["id"] == 7 && hello["result"]["protocol"] == 1);
+            const auto p0 = ask(R"({"id": 1, "method": "project"})");
+            CHECK(ok(p0) && p0["result"]["unsaved_changes"] == false && p0["result"]["viewed"].is_null());
+
+            // Edits, each one undo step named for the assistant.
+            std::vector<std::string> touched;
+            auto touch = QObject::connect(&as, &AssistantServer::nodeTouched, [&](puke::Node* n) { touched.push_back(n->name()); });
+            const std::string platePath = (dir / "plate.exr").string();
+            auto r = ask(R"({"id": 2, "method": "create_node", "params": {"type": "Read", "name": "Plate",
+                            "params": {"file": ")" + platePath + R"("}, "position": [0, 0]}})");
+            CHECK(ok(r) && r["result"]["name"] == "Plate" && undo.undoText() == "Assistant: create Read");
+            puke::Node* plate = doc.graph().find("Plate");
+            CHECK(plate && plate->param<std::string>("file", "") == platePath);
+            const int afterRead = undo.index();
+            r = ask(R"({"id": 3, "method": "create_node", "params": {"type": "Transform", "inputs": ["Plate"],
+                       "params": {"rotate": 10, "scale": [2, 2]}}})");
+            puke::Node* xf = doc.graph().find(r["result"]["name"].get<std::string>());
+            CHECK(ok(r) && xf && xf->input(0) == plate && undo.index() == afterRead + 1);
+            if (xf) {
+                CHECK((xf->param<puke::Vec2>("center", {}) == puke::Vec2{80, 45}));  // as a user's Transform: centred
+                CHECK((xf->position() && (*xf->position())[1] == 80));            // below its input
+            }
+            r = ask(R"({"id": 4, "method": "set_keys", "params": {"node": "Plate", "param": "first",
+                       "keys": [[1001, 1], [1010]]}})");
+            CHECK(r.contains("error") && undo.index() == afterRead + 1 && !plate->animated("first"));  // nothing recorded
+            r = ask(R"({"method": "set_keys", "params": {"node": ")" + (xf ? xf->name() : "") +
+                    R"(", "param": "rotate", "keys": [[1001, 0], [1010, 90]], "interpolation": "linear"}})");
+            CHECK(ok(r) && xf && xf->animated("rotate") && xf->curve("rotate")->keys().size() == 2);
+            const auto p1 = ask(R"({"method": "project"})");
+            CHECK(p1["result"]["revision"] != p0["result"]["revision"] && p1["result"]["unsaved_changes"] == true);
+            CHECK(puke::projectFromJson(p1["result"]["json"].get<std::string>(), "test").find("Plate"));
+
+            // A request that fails part way leaves nothing behind.
+            const std::size_t count = doc.graph().nodes().size();
+            const int steps = undo.index();
+            r = ask(R"({"method": "create_node", "params": {"type": "Grade", "name": "Plate"}})");  // name taken
+            CHECK(r.contains("error") && doc.graph().nodes().size() == count && undo.index() == steps);
+            r = ask(R"({"method": "create_node", "params": {"type": "Grade", "params": {"gain": [1, 2, 3]}}})");
+            CHECK(r.contains("error") && std::string(r["error"]).find("gain") != std::string::npos);
+            CHECK(doc.graph().nodes().size() == count && undo.index() == steps);
+            r = ask(R"({"method": "set_params", "params": {"node": "Nobody", "params": {}}})");
+            CHECK(r.contains("error") && std::string(r["error"]).find("Plate") != std::string::npos);  // lists the nodes
+            CHECK(ask("{not json")["error"].get<std::string>().find("not JSON") == 0);
+            CHECK(ask(R"({"method": "fly"})").contains("error"));
+
+            // Undo: the assistant's own steps only.
+            r = ask(R"({"method": "undo"})");
+            CHECK(ok(r) && r["result"]["undone"].get<std::string>().find("Assistant: animate") == 0);
+            doc.setParam(*plate, "outside", std::string("black"));  // the user, meanwhile
+            r = ask(R"({"method": "undo"})");
+            CHECK(r.contains("error") && std::string(r["error"]).find("the user's") != std::string::npos);
+            CHECK(plate->param<std::string>("outside", "") == "black");
+            undo.undo();  // the user's own undo
+
+            // Showing a node; renaming and deleting.
+            r = ask(R"({"method": "show", "params": {"node": "Plate", "frame": 1002}})");
+            CHECK(ok(r) && doc.viewed() == plate && doc.selected() == plate && doc.frame() == 1002);
+            // Made and shown nodes are brought into view in the graph.
+            QObject::disconnect(touch);
+            CHECK(touched.size() == 3 && touched[0] == "Plate" && touched[2] == "Plate");
+            r = ask(R"({"method": "rename_node", "params": {"node": "Plate", "new_name": "BG"}})");
+            CHECK(ok(r) && plate->name() == "BG");
+            r = ask(R"({"method": "delete_node", "params": {"node": "BG"}})");
+            CHECK(ok(r) && r["result"]["users"].size() == 1 && !doc.graph().find("BG"));
+            ask(R"({"method": "undo"})");
+            CHECK(doc.graph().find("BG"));
+
+            // Unsaved work isn't thrown away without saying so.
+            r = ask(R"({"method": "new_project"})");
+            CHECK(r.contains("error") && std::string(r["error"]).find("unsaved") != std::string::npos);
+            CHECK(doc.graph().find("BG"));
+            const std::string saved = (dir / "assistant.puke").string();
+            r = ask(R"({"method": "save_project", "params": {"path": ")" + saved + R"("}})");
+            CHECK(ok(r) && fs::exists(saved) && !doc.dirty());
+            r = ask(R"({"method": "set_project", "params": {"first_frame": 10, "last_frame": 5}})");
+            CHECK(r.contains("error") && !doc.dirty());
+            r = ask(R"({"method": "new_project"})");
+            CHECK(ok(r) && doc.graph().nodes().empty());
+            r = ask(R"({"method": "load_project", "params": {"path": ")" + saved + R"("}})");
+            CHECK(ok(r) && doc.graph().find("BG") && doc.path() == QString::fromStdString(saved));
+
+            // Over a socket, as the MCP server talks to it; one listener at a time.
+            const QString sock = QString::fromStdString((dir / "assistant.sock").string());
+            qputenv("PUKE_SOCKET", sock.toLocal8Bit());
+            auto* listen = w.findChild<QAction*>("actionAssistantListen");
+            CHECK(listen && !listen->isChecked() && !as.listening());
+            if (listen) listen->trigger();
+            CHECK(as.listening() && listen && listen->isChecked() && fs::exists(sock.toStdString()));
+            auto* status = w.findChild<QLabel*>("assistantStatus");
+            CHECK(status && status->text() == "Assistant: listening");
+            {
+                QLocalSocket client;
+                client.connectToServer(sock);
+                CHECK(client.waitForConnected(2000));
+                CHECK(waitFor([&] { return as.clients() == 1; }) && status && status->text() == "Assistant: connected");
+                client.write(R"({"id": 9, "method": "set_params", "params": {"node": "BG", "params": {"first": 1001}}})"
+                             "\n" R"({"id": 10, "method": "hello"})" "\n");
+                CHECK(waitFor([&] {
+                    if (client.canReadLine()) return true;
+                    client.waitForReadyRead(10);
+                    return false;
+                }));
+                const auto a1 = nlohmann::json::parse(client.readLine().toStdString());
+                CHECK(a1["id"] == 9 && a1.contains("result") && doc.graph().find("BG")->param<int>("first", 0) == 1001);
+                CHECK(waitFor([&] {
+                    if (client.canReadLine()) return true;
+                    client.waitForReadyRead(10);
+                    return false;
+                }));
+                CHECK(nlohmann::json::parse(client.readLine().toStdString())["id"] == 10);
+                // Another puke_gui can't take the socket while this one has it.
+                AssistantServer other(doc, viewer);
+                QString why;
+                CHECK(!other.listen(&why) && why.contains("already listening"));
+                client.disconnectFromServer();
+            }
+            CHECK(waitFor([&] { return as.clients() == 0; }));
+            listen->trigger();
+            CHECK(!as.listening() && status->text().isEmpty());
+            qunsetenv("PUKE_SOCKET");
+            doc.newDocument();
         }
 
         if (const char* shot = std::getenv("PUKE_GUI_SCREENSHOT")) {

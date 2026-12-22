@@ -39,6 +39,8 @@ public:
     // Opens the create-node search at the cursor (also bound to Tab).
     void showCreatePopup();
     void fitAll();
+    // Scrolls just enough to bring a node into view (if it isn't already).
+    void reveal(const puke::Node& node);
     // The nodes selected in the graph (the document tracks only the main one).
     std::vector<puke::Node*> selectedNodes() const;
 

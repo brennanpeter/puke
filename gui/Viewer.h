@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "puke/core/Image.h"
+#include "puke/color/Display.h"
 #include "puke/engine/Snapshot.h"
 #include "puke/ofx/Overlay.h"
 #include "OverlayRenderer.h"
@@ -189,6 +190,8 @@ public:
     bool isCached(int frame) const { return cache_.count(frame) > 0; }
     std::vector<int> cachedFrames() const;
     void setCacheLimit(std::size_t bytes);
+    // The display, view, exposure and channel it's showing with.
+    puke::DisplaySettings displaySettings() const;
     bool cacheAhead() const { return cacheAhead_; }
     void setCacheAhead(bool on);
     // Caching ahead has a frame on its way.

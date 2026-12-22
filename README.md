@@ -36,7 +36,7 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   - Playback with a frame cache.
   - Rendering of Write nodes.
 - **AI assistants**: an MCP server, so an assistant like Claude can build,
-  look at and render comps with you.
+  look at and render comps with you, on its own or live in the GUI.
 - **Tests**: unit, golden-image, CLI, Python, MCP and GUI tests, run with
   `ctest`.
 
@@ -178,6 +178,23 @@ outside them. `--project shot.puke` opens a project to start from. If the
 script isn't next to puke's `build` folder, set `PYTHONPATH` to
 `build/python`.
 
+**Working together in the GUI.** Add `--gui` and the assistant works on
+the project open in puke_gui instead of one of its own:
+
+```sh
+claude mcp add puke -- python3 /path/to/puke/python/puke_mcp.py --gui --root ~/shots
+```
+
+Then turn on **Assistant > Listen for AI assistants** in puke_gui (or
+start it with `puke_gui --listen`). You'll see the assistant's nodes
+appear in the node graph as it works, and the status bar shows when it's
+connected. Each of its edits is one undo step named "Assistant: ...",
+which you can undo like your own. Its undo only undoes its own edits.
+It can put a node in your viewer, and its previews use your viewer's
+frame and display settings. It won't throw away unsaved changes without
+being told to, so it should ask you first. puke_gui listens on a socket
+only your user account can open, and only while the menu item is on.
+
 ### OpenFX plugins
 
 puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
@@ -188,7 +205,7 @@ puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
 | Path | What's there |
 | --- | --- |
 | `include/puke/`, `src/` | the library: core types, graph, engine, nodes, color, OFX host, projects |
-| `gui/` | the Qt GUI |
+| `gui/` | the Qt GUI (`AssistantServer` is what the MCP server talks to) |
 | `tools/puke_render.cpp` | the command-line renderer |
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server for AI assistants |

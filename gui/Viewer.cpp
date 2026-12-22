@@ -613,6 +613,15 @@ ViewRequest Viewer::makeRequest(int frame) const {
     return req;
 }
 
+puke::DisplaySettings Viewer::displaySettings() const {
+    puke::DisplaySettings s;
+    s.display = display_->currentText().toStdString();
+    s.view = view_->currentText().toStdString();
+    s.exposure = exposure_->value();
+    s.channel = static_cast<puke::DisplaySettings::Channel>(channel_->currentIndex());
+    return s;
+}
+
 void Viewer::setCacheAhead(bool on) {
     if (on == cacheAhead_) return;
     cacheAhead_ = on;

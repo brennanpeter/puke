@@ -119,11 +119,12 @@ endif()
 # The desktop GUI (puke_gui). Optional: needs Qt 6 Widgets.
 option(PUKE_GUI "Build the GUI, if Qt 6 is available" ON)
 if(PUKE_GUI)
-    find_package(Qt6 6.2 COMPONENTS Widgets OpenGL QUIET)
+    find_package(Qt6 6.2 COMPONENTS Widgets OpenGL Network QUIET)
     find_package(OpenGL QUIET)  # OFX overlays draw with it
     if(Qt6_FOUND AND OpenGL_FOUND)
         set(CMAKE_AUTOMOC ON)
         add_library(puke_gui_lib STATIC
+            gui/AssistantServer.cpp
             gui/CurveEditor.cpp
             gui/Document.cpp
             gui/MainWindow.cpp
@@ -136,7 +137,8 @@ if(PUKE_GUI)
             gui/RotoTool.cpp
             gui/Timeline.cpp
             gui/Viewer.cpp)
-        target_link_libraries(puke_gui_lib PUBLIC puke_core Qt6::Widgets Qt6::OpenGL OpenGL::GL)
+        target_link_libraries(puke_gui_lib PUBLIC puke_core Qt6::Widgets Qt6::OpenGL Qt6::Network OpenGL::GL)
+        target_link_libraries(puke_gui_lib PRIVATE nlohmann_json::nlohmann_json)
         target_include_directories(puke_gui_lib PUBLIC gui)
         if(NOT MSVC)
             target_compile_options(puke_gui_lib PRIVATE -Wall -Wextra -Wpedantic)
@@ -145,7 +147,7 @@ if(PUKE_GUI)
         target_link_libraries(puke_gui PRIVATE puke_gui_lib)
 
         add_executable(test_gui tests/test_gui.cpp)
-        target_link_libraries(test_gui PRIVATE puke_gui_lib)
+        target_link_libraries(test_gui PRIVATE puke_gui_lib nlohmann_json::nlohmann_json)
         target_include_directories(test_gui PRIVATE tests)
         add_test(NAME gui COMMAND test_gui WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
         set_tests_properties(gui PROPERTIES
@@ -196,6 +198,15 @@ if(PUKE_PYTHON)
                          ${CMAKE_CURRENT_SOURCE_DIR}/python/puke_mcp.py ${CMAKE_CURRENT_BINARY_DIR}/python
                  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
         set_tests_properties(mcp PROPERTIES ENVIRONMENT "OCIO=" SKIP_RETURN_CODE 77 TIMEOUT 120)
+        if(TARGET puke_gui)
+            # ... and working on the project open in a real puke_gui (offscreen).
+            add_test(NAME mcp_gui
+                     COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mcp_gui.py
+                             ${CMAKE_CURRENT_SOURCE_DIR}/python/puke_mcp.py ${CMAKE_CURRENT_BINARY_DIR}/python
+                             $<TARGET_FILE:puke_gui>
+                     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+            set_tests_properties(mcp_gui PROPERTIES ENVIRONMENT "OCIO=" SKIP_RETURN_CODE 77 TIMEOUT 180)
+        endif()
         add_test(NAME python
                  COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python.py
                  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
