@@ -1,0 +1,147 @@
+"""The MCP server working on the project open in puke_gui (--gui): a real
+puke_gui (offscreen), a real MCP client, and the socket between them.
+
+Run by ctest: test_mcp_gui.py <puke_mcp.py> <build/python folder> <puke_gui>.
+Skips (exit 77) without the MCP Python SDK.
+"""
+
+import asyncio
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+try:
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+except ImportError:
+    print("the MCP Python SDK isn't installed (pip install mcp): skipping")
+    sys.exit(77)
+
+SERVER, PUKE_PATH, GUI = (str(Path(a).resolve()) for a in sys.argv[1:4])
+failures = 0
+
+
+def check(ok, what):
+    global failures
+    if not ok:
+        failures += 1
+        print(f"CHECK failed: {what}", file=sys.stderr)
+
+
+def field(obj, snake):
+    camel = re.sub(r"_(\w)", lambda m: m.group(1).upper(), snake)
+    return getattr(obj, snake, getattr(obj, camel, None))
+
+
+async def main():
+    root = Path(tempfile.mkdtemp(prefix="puke_mcp_gui_"))
+    sock = root / "puke.sock"
+    env = dict(os.environ, PYTHONPATH=PUKE_PATH, OCIO="", PUKE_SOCKET=str(sock), QT_QPA_PLATFORM="offscreen")
+    params = StdioServerParameters(command=sys.executable, args=[SERVER, "--gui", "--root", str(root)], env=env,
+                                   cwd=str(root))
+    gui = None
+    try:
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+
+            async def call(tool_, **args):
+                return await session.call_tool(tool_, args)
+
+            def text(r):
+                return "".join(getattr(c, "text", "") for c in r.content)
+
+            def data(r):
+                sc = field(r, "structured_content")
+                if sc is not None:
+                    return sc.get("result", sc) if isinstance(sc, dict) and set(sc) == {"result"} else sc
+                return json.loads(text(r))
+
+            # puke_gui isn't running yet: the assistant is told what to ask for.
+            r = await call("get_graph")
+            check(field(r, "is_error") and "Listen for AI assistants" in text(r), f"not running: {text(r)}")
+
+            gui = subprocess.Popen([GUI, "--listen"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(200):
+                if sock.exists():
+                    break
+                time.sleep(0.05)
+            check(sock.exists(), "puke_gui --listen made its socket")
+
+            g = data(await call("get_graph"))
+            check(g["live"] is True and g["nodes"] == [] and g["unsaved_changes"] is False, f"live: {g}")
+
+            data(await call("set_project", first_frame=1, last_frame=10, width=64, height=36))
+            c = data(await call("create_node", type="Constant", name="BG", params={"color": [0.2, 0.3, 0.4, 1]}))
+            check(c["name"] == "BG" and c["params"]["color"] == [0.2, 0.3, 0.4, 1], f"created: {c}")
+            gr = data(await call("create_node", type="Grade", inputs=["BG"], params={"multiply": 2.0}))
+            check(gr["name"] == "Grade1" and gr["inputs"] == ["BG"], f"named by puke_gui: {gr}")
+            r = await call("create_node", type="Read", params={"file": "/etc/passwd"})
+            check(field(r, "is_error") and "outside" in text(r), "paths are still checked")
+
+            # What the user is looking at.
+            text(await call("show", node="Grade1", frame=3))
+            g = data(await call("get_graph"))
+            check(g["viewed"] == "Grade1" and g["selected"] == "Grade1" and g["current_frame"] == 3, f"shown: {g}")
+            check(g["unsaved_changes"] is True, "edits are unsaved changes in puke_gui")
+            r = await call("view", node="Grade1")
+            check("frame 3" in text(r), f"view defaults to the user's frame: {text(r)}")
+            imgs = [x for x in r.content if x.type == "image"]
+            check(imgs and base64.b64decode(imgs[0].data)[:4] == b"\x89PNG", "a preview")
+            st = data(await call("pixel_stats", node="Grade1", region=[1, 1, 2, 2]))["channels"]
+            check(abs(st["R"]["mean"] - 0.4) < 1e-5, f"rendered from puke_gui's project: {st['R']}")
+
+            # Undo goes through puke_gui's undo stack.
+            k = data(await call("set_keys", node="Grade1", param="mix", keys=[[1, 0], [10, 1]]))
+            check(len(k["keys"]) == 2, f"keys {k}")
+            msg = text(await call("undo"))
+            check("Assistant: animate" in msg, f"undo: {msg}")
+            check("mix" not in data(await call("get_graph"))["nodes"][1].get("animated", {}), "keys undone")
+
+            # Saving; unsaved work isn't discarded unasked.
+            msg = text(await call("save_project", path="live.puke"))
+            check((root / "live.puke").is_file() and "live.puke" in msg, f"saved: {msg}")
+            data(await call("rename_node", node="Grade1", new_name="Lift"))
+            r = await call("new_project")
+            check(field(r, "is_error") and "unsaved" in text(r), "unsaved changes protected")
+            text(await call("new_project", discard_changes=True))
+            check(data(await call("get_graph"))["nodes"] == [], "discarded when asked")
+            g = data(await call("load_project", path="live.puke"))
+            check([n["name"] for n in g["nodes"]] == ["BG", "Grade1"] and g["project_file"].endswith("live.puke"),
+                  f"loaded in puke_gui: {g}")
+
+            # puke_gui restarts: the server reconnects by itself.
+            gui.terminate()
+            gui.wait(10)
+            gui = subprocess.Popen([GUI, "--listen", str(root / "live.puke")], env=env, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL)
+            for _ in range(200):
+                if sock.exists():
+                    try:
+                        g = data(await call("get_graph"))
+                        if g.get("nodes"):
+                            break
+                    except Exception:
+                        pass
+                time.sleep(0.05)
+            g = data(await call("get_graph"))
+            check([n["name"] for n in g["nodes"]] == ["BG", "Grade1"], f"after a restart: {g}")
+    finally:
+        if gui is not None and gui.poll() is None:
+            gui.terminate()
+            try:
+                gui.wait(10)
+            except subprocess.TimeoutExpired:
+                gui.kill()
+
+    print("MCP with puke_gui: " + ("all passed" if not failures else f"{failures} check(s) failed"))
+    return failures
+
+
+if __name__ == "__main__":
+    sys.exit(1 if asyncio.run(main()) else 0)

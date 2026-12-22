@@ -452,6 +452,10 @@ void NodeGraphView::fitAll() {
     centerOn(r.center());
 }
 
+void NodeGraphView::reveal(const puke::Node& node) {
+    if (auto it = items_.find(&node); it != items_.end()) ensureVisible(it->second, 60, 60);
+}
+
 void NodeGraphView::createAt(const std::string& type, QPointF scenePos) {
     if (type == "Backdrop") {
         createBackdrop(scenePos);

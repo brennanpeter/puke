@@ -4,8 +4,11 @@
 
 class QTabWidget;
 
+class QLabel;
+
 namespace pukegui {
 
+class AssistantServer;
 class Document;
 class NodeGraphView;
 class CurveEditor;
@@ -34,6 +37,10 @@ public:
     CurveEditor& curveEditor() { return *curves_; }
     QTabWidget& bottomTabs() { return *tabs_; }
     RenderDialog& renderDialog() { return *render_; }
+    AssistantServer& assistant() { return *assistant_; }
+    // Starts or stops letting AI assistants connect (Assistant menu,
+    // puke_gui --listen). Problems go to the status bar.
+    void setAssistantListening(bool on);
     void showRenderDialog();
 
     bool openProject(const QString& path);  // reports errors in a dialog
@@ -55,6 +62,9 @@ private:
     CurveEditor* curves_;
     QTabWidget* tabs_;
     RenderDialog* render_;
+    AssistantServer* assistant_;
+    QAction* listenAction_;
+    QLabel* assistantStatus_;
 };
 
 }  // namespace pukegui
