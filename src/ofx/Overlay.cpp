@@ -1,5 +1,7 @@
 #include "puke/ofx/Overlay.h"
 
+#include <algorithm>
+#include <cmath>
 #include <map>
 #include <mutex>
 
@@ -18,14 +20,25 @@ struct InteractProps : PropertySet {
     static InteractProps* from(OfxInteractHandle h) { return reinterpret_cast<InteractProps*>(h); }
 };
 
+// What overlays and parameter interacts share: one interact instance.
 struct Overlay::Impl {
     OfxNode* node = nullptr;
     OfxPluginEntryPoint* entry = nullptr;
+    Param* param = nullptr;  // a parameter interact's parameter; null for an overlay
     InteractProps props;
     bool redraw = false;
 
+    // An instance of the interact at `entry`, described once per plugin and
+    // `key` (a parameter's name; empty for the overlay). Null if the plugin
+    // fails to describe or create it.
+    static std::unique_ptr<Impl> make(OfxNode& node, void* entry, const std::string& key);
+    ~Impl();
+
     // Runs an interact action; returns its status (failures: false to the caller).
     OfxStatus call(const char* action, PropertySet* args, const View& view, const Edit* edit);
+    // Pen and key events; (x, y) in OFX coordinates (y up).
+    OfxStatus pen(const char* action, const View& view, double x, double y, const Edit* edit);
+    OfxStatus key(const char* action, const View& view, Key key, const std::string& text, const Edit* edit);
 };
 
 namespace {
@@ -48,10 +61,12 @@ OfxStatus interactGetPropertySet(OfxInteractHandle h, OfxPropertySetHandle* out)
 
 const OfxInteractSuiteV1 kInteractSuite{interactSwapBuffers, interactRedraw, interactGetPropertySet};
 
-// Interact descriptors, described once per plugin.
+// Interact descriptors, described once per plugin and interact (the
+// overlay, or a parameter's by its name).
 std::mutex descriptorsMutex;
-std::map<const Plugin*, std::unique_ptr<InteractProps>>& descriptors() {
-    static std::map<const Plugin*, std::unique_ptr<InteractProps>> d;
+using DescriptorKey = std::pair<const Plugin*, std::string>;
+std::map<DescriptorKey, std::unique_ptr<InteractProps>>& descriptors() {
+    static std::map<DescriptorKey, std::unique_ptr<InteractProps>> d;
     return d;
 }
 
@@ -90,22 +105,12 @@ InteractEdit*& currentInteractEdit() {
 
 // ---------------------------------------------------------------- overlay
 
-std::unique_ptr<Overlay> Overlay::create(Node& node) {
-    auto* ofxNode = dynamic_cast<OfxNode*>(&node);
-    if (!ofxNode) return nullptr;
-    Plugin& plugin = ofxNode->plugin_;
-    void* entry = nullptr;
-    {
-        std::lock_guard lock(plugin.contextDescriptor->mutex());
-        if (const Property* p = plugin.contextDescriptor->find(kOfxImageEffectPluginPropOverlayInteractV1))
-            if (p->type == Property::Type::Pointer && !p->pointers.empty()) entry = p->pointers[0];
-    }
-    if (!entry) return nullptr;
+std::unique_ptr<Overlay::Impl> Overlay::Impl::make(OfxNode& node, void* entry, const std::string& key) {
     auto* main = reinterpret_cast<OfxPluginEntryPoint*>(entry);
-
-    {  // the descriptor, once per plugin
+    const DescriptorKey dkey{&node.plugin_, key};
+    {  // the descriptor, once
         std::lock_guard lock(descriptorsMutex);
-        auto& d = descriptors()[&plugin];
+        auto& d = descriptors()[dkey];
         if (!d) {
             d = std::make_unique<InteractProps>();
             setInteractDefaults(*d);
@@ -118,36 +123,58 @@ std::unique_ptr<Overlay> Overlay::create(Node& node) {
     }
 
     auto impl = std::make_unique<Impl>();
-    impl->node = ofxNode;
+    impl->node = &node;
     impl->entry = main;
     InteractProps& p = impl->props;
     {
         std::lock_guard lock(descriptorsMutex);
-        p.copyFrom(*descriptors()[&plugin]);
+        p.copyFrom(*descriptors()[dkey]);
     }
     p.owner = impl.get();
-    p.setPointer(kOfxPropEffectInstance, 0, ofxNode->instance_->handle());
+    p.setPointer(kOfxPropEffectInstance, 0, node.instance_->handle());
     p.setPointer(kOfxPropInstanceData, 0, nullptr);
     p.setDoubles(kOfxInteractPropPixelScale, {1, 1});
     p.setDoubles(kOfxInteractPropBackgroundColour, {0, 0, 0});
     p.setInts(kOfxInteractPropViewportSize, {0, 0});
     p.setDoubles(kOfxInteractPropSuggestedColour, {1, 1, 1});
     p.setStrings(kOfxInteractPropSlaveToParam, {});
-    if (main(kOfxActionCreateInstance, p.interactHandle(), nullptr, nullptr) == kOfxStatFailed) return nullptr;
+    if (main(kOfxActionCreateInstance, p.interactHandle(), nullptr, nullptr) == kOfxStatFailed) {
+        impl->entry = nullptr;  // never created: nothing to destroy
+        return nullptr;
+    }
+    return impl;
+}
+
+Overlay::Impl::~Impl() {
+    if (entry) entry(kOfxActionDestroyInstance, props.interactHandle(), nullptr, nullptr);
+}
+
+std::unique_ptr<Overlay> Overlay::create(Node& node) {
+    auto* ofxNode = dynamic_cast<OfxNode*>(&node);
+    if (!ofxNode) return nullptr;
+    Plugin& plugin = ofxNode->plugin_;
+    void* entry = nullptr;
+    {
+        std::lock_guard lock(plugin.contextDescriptor->mutex());
+        if (const Property* p = plugin.contextDescriptor->find(kOfxImageEffectPluginPropOverlayInteractV1))
+            if (p->type == Property::Type::Pointer && !p->pointers.empty()) entry = p->pointers[0];
+    }
+    if (!entry) return nullptr;
+    auto impl = Impl::make(*ofxNode, entry, {});
+    if (!impl) return nullptr;
     return std::unique_ptr<Overlay>(new Overlay(node, std::move(impl)));
 }
 
 Overlay::Overlay(Node& node, std::unique_ptr<Impl> impl) : node_(node), impl_(std::move(impl)) {}
 
-Overlay::~Overlay() {
-    impl_->entry(kOfxActionDestroyInstance, impl_->props.interactHandle(), nullptr, nullptr);
-}
+Overlay::~Overlay() = default;
 
 OfxStatus Overlay::Impl::call(const char* action, PropertySet* args, const View& view, const Edit* edit) {
     OfxNode& n = *node;
     props.setDoubles(kOfxInteractPropPixelScale, {view.pixelScale, view.pixelScale});
     props.setDoubles(kOfxInteractPropBackgroundColour, {view.background[0], view.background[1], view.background[2]});
     props.setInts(kOfxInteractPropViewportSize, {view.viewportWidth, view.viewportHeight});
+    if (param) param->setDoubles(kOfxParamPropInteractSize, {double(view.viewportWidth), double(view.viewportHeight)});
     args->setPointer(kOfxPropEffectInstance, 0, n.instance_->handle());
     args->setDouble(kOfxPropTime, 0, view.time);
     args->setDoubles(kOfxImageEffectPropRenderScale, {view.renderScale, view.renderScale});
@@ -203,47 +230,143 @@ void Overlay::draw(const View& view) {
     impl_->call(kOfxInteractActionDraw, &args, view, nullptr);
 }
 
-namespace {
-void penArgs(PropertySet& args, const Overlay::View& view, double x, double y) {
-    args.setDoubles(kOfxInteractPropPenPosition, {x, view.flipY - y});  // canonical: y up
-    args.setInts(kOfxInteractPropPenViewportPosition, {0, 0});
-    args.setDouble(kOfxInteractPropPenPressure, 0, 1.0);
-}
-}  // namespace
-
-bool Overlay::penDown(const View& view, double x, double y, const Edit& edit) {
+OfxStatus Overlay::Impl::pen(const char* action, const View& view, double x, double y, const Edit* edit) {
     PropertySet args;
-    penArgs(args, view, x, y);
-    return impl_->call(kOfxInteractActionPenDown, &args, view, &edit) == kOfxStatOK;
+    args.setDoubles(kOfxInteractPropPenPosition, {x, y});
+    // Viewport positions are only known for parameter interacts, where
+    // they're the same as the pen position.
+    if (param) args.setInts(kOfxInteractPropPenViewportPosition, {int(std::lround(x)), int(std::lround(y))});
+    else args.setInts(kOfxInteractPropPenViewportPosition, {0, 0});
+    args.setDouble(kOfxInteractPropPenPressure, 0, 1.0);
+    return call(action, &args, view, edit);
+}
+
+OfxStatus Overlay::Impl::key(const char* action, const View& view, Key k, const std::string& text, const Edit* edit) {
+    PropertySet args;
+    args.setInt(kOfxPropKeySym, 0, keySym(k, text));
+    args.setString(kOfxPropKeyString, 0, text);
+    return call(action, &args, view, edit);
+}
+
+// Overlays: puke's image coordinates, y down; OFX canonical, y up.
+bool Overlay::penDown(const View& view, double x, double y, const Edit& edit) {
+    return impl_->pen(kOfxInteractActionPenDown, view, x, view.flipY - y, &edit) == kOfxStatOK;
 }
 
 bool Overlay::penMotion(const View& view, double x, double y, const Edit& edit) {
-    PropertySet args;
-    penArgs(args, view, x, y);
-    return impl_->call(kOfxInteractActionPenMotion, &args, view, &edit) == kOfxStatOK;
+    return impl_->pen(kOfxInteractActionPenMotion, view, x, view.flipY - y, &edit) == kOfxStatOK;
 }
 
 bool Overlay::penUp(const View& view, double x, double y, const Edit& edit) {
-    PropertySet args;
-    penArgs(args, view, x, y);
-    return impl_->call(kOfxInteractActionPenUp, &args, view, &edit) == kOfxStatOK;
+    return impl_->pen(kOfxInteractActionPenUp, view, x, view.flipY - y, &edit) == kOfxStatOK;
 }
 
 bool Overlay::keyDown(const View& view, Key key, const std::string& text, const Edit& edit) {
-    PropertySet args;
-    args.setInt(kOfxPropKeySym, 0, keySym(key, text));
-    args.setString(kOfxPropKeyString, 0, text);
-    return impl_->call(kOfxInteractActionKeyDown, &args, view, &edit) == kOfxStatOK;
+    return impl_->key(kOfxInteractActionKeyDown, view, key, text, &edit) == kOfxStatOK;
 }
 
 bool Overlay::keyUp(const View& view, Key key, const std::string& text, const Edit& edit) {
-    PropertySet args;
-    args.setInt(kOfxPropKeySym, 0, keySym(key, text));
-    args.setString(kOfxPropKeyString, 0, text);
-    return impl_->call(kOfxInteractActionKeyUp, &args, view, &edit) == kOfxStatOK;
+    return impl_->key(kOfxInteractActionKeyUp, view, key, text, &edit) == kOfxStatOK;
 }
 
 bool Overlay::takeRedrawRequest() {
+    const bool r = impl_->redraw;
+    impl_->redraw = false;
+    return r;
+}
+
+// ---------------------------------------------------------------- parameter interacts
+
+namespace {
+
+// The interact call's view for a parameter interact: its area is the
+// viewport, at scale 1. Clip suite calls still see the project's frame.
+Overlay::View interactView(const ParamInteract::View& v) {
+    Overlay::View o;
+    o.time = v.time;
+    o.viewportWidth = v.width;
+    o.viewportHeight = v.height;
+    o.background = v.background;
+    o.format = v.format;
+    const Box f = v.format.box();
+    o.flipY = f.y0 + f.y1;
+    return o;
+}
+
+}  // namespace
+
+std::unique_ptr<ParamInteract> ParamInteract::create(Node& node, const std::string& param) {
+    auto* ofxNode = dynamic_cast<OfxNode*>(&node);
+    if (!ofxNode) return nullptr;
+    Param* p = ofxNode->instance_->params.find(param);
+    if (!p) return nullptr;
+    void* entry = nullptr;
+    {
+        std::lock_guard lock(p->mutex());
+        if (const Property* prop = p->find(kOfxParamPropInteractV1))
+            if (prop->type == Property::Type::Pointer && !prop->pointers.empty()) entry = prop->pointers[0];
+    }
+    if (!entry) return nullptr;
+    auto impl = Overlay::Impl::make(*ofxNode, entry, param);
+    if (!impl) return nullptr;
+    impl->param = p;
+    return std::unique_ptr<ParamInteract>(new ParamInteract(node, param, std::move(impl)));
+}
+
+ParamInteract::ParamInteract(Node& node, std::string param, std::unique_ptr<Overlay::Impl> impl)
+    : node_(node), param_(std::move(param)), impl_(std::move(impl)) {}
+
+ParamInteract::~ParamInteract() = default;
+
+ParamInteract::Size ParamInteract::size() const {
+    const Param& p = *impl_->param;
+    auto pixels = [](double v) { return std::max(1, static_cast<int>(std::lround(v))); };
+    Size s;
+    s.minWidth = pixels(p.getDouble(kOfxParamPropInteractMinimumSize, 0, 10));
+    s.minHeight = pixels(p.getDouble(kOfxParamPropInteractMinimumSize, 1, 10));
+    s.width = std::max(s.minWidth, pixels(p.getDouble(kOfxParamPropInteractPreferedSize, 0, 10)));
+    s.height = std::max(s.minHeight, pixels(p.getDouble(kOfxParamPropInteractPreferedSize, 1, 10)));
+    s.aspect = std::max(0.0, p.getDouble(kOfxParamPropInteractSizeAspect, 0, 1));
+    return s;
+}
+
+void ParamInteract::draw(const View& view) {
+    PropertySet args;
+    impl_->call(kOfxInteractActionDraw, &args, interactView(view), nullptr);
+}
+
+// The area's pixels, y down; OFX's, y up from its bottom.
+bool ParamInteract::penDown(const View& view, double x, double y, const Edit& edit) {
+    return impl_->pen(kOfxInteractActionPenDown, interactView(view), x, view.height - y, &edit) == kOfxStatOK;
+}
+
+bool ParamInteract::penMotion(const View& view, double x, double y, const Edit& edit) {
+    return impl_->pen(kOfxInteractActionPenMotion, interactView(view), x, view.height - y, &edit) == kOfxStatOK;
+}
+
+bool ParamInteract::penUp(const View& view, double x, double y, const Edit& edit) {
+    return impl_->pen(kOfxInteractActionPenUp, interactView(view), x, view.height - y, &edit) == kOfxStatOK;
+}
+
+bool ParamInteract::keyDown(const View& view, Key key, const std::string& text, const Edit& edit) {
+    return impl_->key(kOfxInteractActionKeyDown, interactView(view), key, text, &edit) == kOfxStatOK;
+}
+
+bool ParamInteract::keyUp(const View& view, Key key, const std::string& text, const Edit& edit) {
+    return impl_->key(kOfxInteractActionKeyUp, interactView(view), key, text, &edit) == kOfxStatOK;
+}
+
+void ParamInteract::gainFocus(const View& view) {
+    PropertySet args;
+    impl_->call(kOfxInteractActionGainFocus, &args, interactView(view), nullptr);
+}
+
+void ParamInteract::loseFocus(const View& view) {
+    PropertySet args;
+    impl_->call(kOfxInteractActionLoseFocus, &args, interactView(view), nullptr);
+}
+
+bool ParamInteract::takeRedrawRequest() {
     const bool r = impl_->redraw;
     impl_->redraw = false;
     return r;

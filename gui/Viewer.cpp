@@ -349,21 +349,7 @@ void ViewerCanvas::mouseReleaseEvent(QMouseEvent* e) {
 
 void ViewerCanvas::keyPressEvent(QKeyEvent* e) {
     if (overlay_.overlay) {
-        using K = puke::ofx::Overlay::Key;
-        K key = K::Character;
-        switch (e->key()) {
-            case Qt::Key_Return: case Qt::Key_Enter: key = K::Return; break;
-            case Qt::Key_Escape: key = K::Escape; break;
-            case Qt::Key_Delete: key = K::Delete; break;
-            case Qt::Key_Backspace: key = K::Backspace; break;
-            case Qt::Key_Tab: key = K::Tab; break;
-            case Qt::Key_Left: key = K::Left; break;
-            case Qt::Key_Right: key = K::Right; break;
-            case Qt::Key_Up: key = K::Up; break;
-            case Qt::Key_Down: key = K::Down; break;
-            default: break;
-        }
-        const bool used = overlay_.overlay->keyDown(overlayView(), key, e->text().toStdString(), overlay_.edit);
+        const bool used = overlay_.overlay->keyDown(overlayView(), ofxKey(e->key()), e->text().toStdString(), overlay_.edit);
         if (overlay_.done) overlay_.done();
         if (used) {
             update();

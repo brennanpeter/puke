@@ -12,6 +12,9 @@
 //   org.puke.test.Coords        Filter. Writes each pixel's OFX coordinates
 //                               and the project offset, pinning down how
 //                               puke maps its y-down pixels onto OFX's y-up.
+//   org.puke.test.Point         Filter, passes its input through. An overlay
+//                               (a point dragged in the viewer) and a
+//                               parameter interact (a "level" bar).
 //   org.puke.test.Generator     General with no inputs: puke should refuse it.
 //   org.puke.test.ByteOnly      8-bit only: puke should refuse it.
 
@@ -491,6 +494,73 @@ OfxStatus pointOverlayMain(const char* action, const void* handle, OfxPropertySe
     return kOfxStatReplyDefault;
 }
 
+// The "level" parameter's interact: a green bar filling that fraction of
+// its area from the left; the pen sets the level where it's pressed and
+// dragged, and Z sets it to 0.
+OfxStatus levelInteractMain(const char* action, const void* handle, OfxPropertySetHandle in, OfxPropertySetHandle) {
+    auto interact = static_cast<OfxInteractHandle>(const_cast<void*>(handle));
+    OfxPropertySetHandle props;
+    gInteract->interactGetPropertySet(interact, &props);
+    if (!std::strcmp(action, kOfxActionDescribe)) return kOfxStatOK;
+    if (!std::strcmp(action, kOfxActionCreateInstance)) {
+        gProp->propSetPointer(props, kOfxPropInstanceData, 0, new PointState);
+        return kOfxStatOK;
+    }
+    void* data = nullptr;
+    gProp->propGetPointer(props, kOfxPropInstanceData, 0, &data);
+    auto* state = static_cast<PointState*>(data);
+    if (!std::strcmp(action, kOfxActionDestroyInstance)) {
+        delete state;
+        return kOfxStatOK;
+    }
+    void* effect = nullptr;
+    gProp->propGetPointer(in, kOfxPropEffectInstance, 0, &effect);
+    auto e = static_cast<OfxImageEffectHandle>(effect);
+    OfxParamHandle level = param(e, "level");
+    OfxPropertySetHandle levelProps;
+    gParam->paramGetPropertySet(level, &levelProps);
+    double size[2] = {0, 0};  // the area, as the host says it is now
+    gProp->propGetDoubleN(levelProps, kOfxParamPropInteractSize, 2, size);
+    double value = 0;
+    gParam->paramGetValue(level, &value);
+
+    if (!std::strcmp(action, kOfxInteractActionDraw)) {
+#ifdef PUKE_TEST_GL
+        glColor3f(0, 1, 0);
+        glBegin(GL_QUADS);
+        glVertex2d(0, 0);
+        glVertex2d(value * size[0], 0);
+        glVertex2d(value * size[0], size[1] / 2);  // the bottom half only, to show which way is up
+        glVertex2d(0, size[1] / 2);
+        glEnd();
+#endif
+        return kOfxStatOK;
+    }
+    double pen[2] = {0, 0};
+    const bool down = !std::strcmp(action, kOfxInteractActionPenDown);
+    if (down || (!std::strcmp(action, kOfxInteractActionPenMotion) && state->dragging)) {
+        gProp->propGetDoubleN(in, kOfxInteractPropPenPosition, 2, pen);
+        if (down && pen[1] > size[1] / 2) return kOfxStatReplyDefault;  // only the bar's half takes the pen
+        state->dragging = true;
+        gParam->paramSetValue(level, size[0] > 0 ? pen[0] / size[0] : 0.0);
+        gInteract->interactRedraw(interact);
+        return kOfxStatOK;
+    }
+    if (!std::strcmp(action, kOfxInteractActionPenUp)) {
+        if (!state->dragging) return kOfxStatReplyDefault;
+        state->dragging = false;
+        return kOfxStatOK;
+    }
+    if (!std::strcmp(action, kOfxInteractActionKeyDown)) {
+        int sym = 0;
+        gProp->propGetInt(in, kOfxPropKeySym, 0, &sym);
+        if (sym != 'z') return kOfxStatReplyDefault;
+        gParam->paramSetValue(level, 0.0);
+        return kOfxStatOK;
+    }
+    return kOfxStatReplyDefault;
+}
+
 OfxStatus pointMain(const char* action, const void* handle, OfxPropertySetHandle in, OfxPropertySetHandle) {
     auto e = static_cast<OfxImageEffectHandle>(const_cast<void*>(handle));
     if (!std::strcmp(action, kOfxActionDescribe)) {
@@ -506,6 +576,13 @@ OfxStatus pointMain(const char* action, const void* handle, OfxPropertySetHandle
         OfxPropertySetHandle p = defineParam(e, kOfxParamTypeDouble2D, "point");
         gProp->propSetDouble(p, kOfxParamPropDefault, 0, 10.0);
         gProp->propSetDouble(p, kOfxParamPropDefault, 1, 10.0);
+        p = defineParam(e, kOfxParamTypeDouble, "level");
+        gProp->propSetDouble(p, kOfxParamPropDefault, 0, 0.25);
+        gProp->propSetPointer(p, kOfxParamPropInteractV1, 0, reinterpret_cast<void*>(&levelInteractMain));
+        gProp->propSetInt(p, kOfxParamPropInteractPreferedSize, 0, 100);
+        gProp->propSetInt(p, kOfxParamPropInteractPreferedSize, 1, 20);
+        gProp->propSetDouble(p, kOfxParamPropInteractMinimumSize, 0, 40);
+        gProp->propSetDouble(p, kOfxParamPropInteractSizeAspect, 0, 0);
         return kOfxStatOK;
     }
     if (!std::strcmp(action, kOfxImageEffectActionRender)) {  // passes its input through

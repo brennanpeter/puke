@@ -130,6 +130,7 @@ if(PUKE_GUI)
             gui/MainWindow.cpp
             gui/NodeGraphView.cpp
             gui/OverlayRenderer.cpp
+            gui/ParamInteractWidget.cpp
             gui/ProjectSettingsDialog.cpp
             gui/PropertiesPanel.cpp
             gui/RenderDialog.cpp

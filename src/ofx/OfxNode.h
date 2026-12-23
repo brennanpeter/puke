@@ -58,6 +58,7 @@ public:
 private:
     friend class Overlay;
     friend struct Overlay::Impl;
+    friend class ParamInteract;
     // What the info pass worked out, per frame, for the region and render
     // passes that follow it (their Node hooks don't get input infos).
     struct FrameInfo {

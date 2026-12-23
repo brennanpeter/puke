@@ -23,7 +23,10 @@ namespace puke::ofx {
 // tiles, the plugin's declared render thread safety, and parameters of type
 // integer, double, boolean, choice, string, 2D and colour.
 //
-// Not yet: interacts and overlays, animated
+// Overlays and parameter interacts (a plugin's own drawing in the viewer
+// and the properties panel) are in Overlay.h.
+//
+// Not yet: animated
 // parameters, reading other frames than the one being rendered, render
 // scales other than 1, and macOS/Windows bundles.
 //

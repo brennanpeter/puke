@@ -20,7 +20,8 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
 - **Nodes**: Read, Write, Constant, Grade, Merge, Transform, Crop,
   Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Backdrop.
 - **OpenFX plugins**: filters, generators and transitions, with plugin
-  overlays drawn in the viewer.
+  overlays drawn in the viewer and plugins' own parameter controls in the
+  properties panel.
 - **Color**: OpenColorIO 2. puke uses `$OCIO` when it's set, and
   otherwise a small built-in config.
 - **Animation**: keyframes on every parameter (smooth, linear or
