@@ -133,6 +133,24 @@ In planned order. Items further down are less settled.
   and an edit drops only the cached frames it changes (each is kept with
   the engine's render key, `Engine::renderKey`).
 
+### 2. Keying and color
+Found by testing the MCP server on Tears of Steel shot 08_4a, a green
+screen plate.
+- **Keyer node**: a real green and blue screen keyer (IBK or Keylight
+  style). Screen color picked from the plate or typed in; a matte from
+  the color difference, with gain and balance between the other two
+  channels; black and white clip; edge softening. Plus a **Despill**
+  node (green or blue limited to the average or the max of the other
+  two), with the spill it removed available as a matte. Today a
+  difference key takes 9 nodes (Shuffle, Merge max/minus/min, Grade).
+- **Read's "auto" colorspace**: auto takes float files to already be in
+  the working space (ACEScg). Much footage isn't: Tears of Steel, Blender
+  renders and most "linear" EXRs are linear Rec.709, which then looks
+  oversaturated with nothing to say why. Use the EXR's chromaticities
+  attribute when it has one; for float files without it, default to
+  linear Rec.709 rather than ACEScg (to decide); and show in the Read
+  which color space auto chose.
+
 ### Later
 - Sub-frame sampling for motion blur and retiming (curves already
   evaluate at any time).
@@ -163,8 +181,7 @@ Smaller items already marked in the code:
   filter doesn't widen (`TransformNode.h`).
 - **Merge**: no row-wise fast paths; every read is bounds-checked
   (`MergeNode.cpp`).
-- **GUI**: there's no keyboard shortcuts editor. The frame cache is emptied
-  by any edit, even one that doesn't affect the viewed node.
+- **GUI**: there's no keyboard shortcuts editor.
 - **Animation**: OFX plugins see their parameters at the frame being
   rendered, but paramGetValueAtTime() ignores its time argument. Python's
   `node.params` lists plain values only (animated ones: `keys()`).
