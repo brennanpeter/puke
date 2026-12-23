@@ -1,5 +1,6 @@
 #include "PropertiesPanel.h"
 
+#include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>

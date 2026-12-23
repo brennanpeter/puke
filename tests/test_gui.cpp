@@ -5,6 +5,7 @@
 // With PUKE_GUI_SCREENSHOT=path.png set, saves a picture of the window at
 // the end.
 
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QGraphicsItem>
