@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Kernel.h"
 #include "Specs.h"
 
 namespace puke {
@@ -24,13 +25,9 @@ Vec2 BlurNode::size(double scale) const {
 
 std::vector<float> BlurNode::kernel(double size) const {
     const std::string filter = param<std::string>("filter", "gaussian");
+    if (filter == "gaussian") return kernels::gaussian(size);
     std::vector<double> w;
-    if (filter == "gaussian") {
-        const double sigma = size / 6;
-        if (sigma < 0.05) return {1.0f};  // narrower than a pixel can show
-        const int r = static_cast<int>(std::ceil(size / 2));
-        for (int k = -r; k <= r; ++k) w.push_back(std::exp(-k * k / (2 * sigma * sigma)));
-    } else if (filter == "box") {
+    if (filter == "box") {
         if (size <= 1) return {1.0f};
         // How much of pixel k (covering k-0.5..k+0.5) is inside -size/2..size/2.
         const double h = size / 2;

@@ -6,6 +6,8 @@
 #include "puke/nodes/BackdropNode.h"
 #include "puke/nodes/ColorSpaceNode.h"
 #include "puke/nodes/ConstantNode.h"
+#include "puke/nodes/DespillNode.h"
+#include "puke/nodes/KeyerNode.h"
 #include "puke/nodes/ShuffleNode.h"
 #include "puke/nodes/ReformatNode.h"
 #include "puke/nodes/RotoNode.h"
@@ -37,7 +39,9 @@ const std::map<std::string, Factory>& registry() {
         {"ColorSpace", make<ColorSpaceNode>()},
         {"Constant", make<ConstantNode>()},
         {"Crop", make<CropNode>()},
+        {"Despill", make<DespillNode>()},
         {"Grade", make<GradeNode>()},
+        {"Keyer", make<KeyerNode>()},
         {"Merge", make<MergeNode>()},
         {"Premult", make<PremultNode>()},
         {"Read", make<ReadNode>()},

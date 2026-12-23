@@ -147,13 +147,17 @@ In planned order. Items further down are less settled.
 ### 2. Keying and color
 Found by testing the MCP server on Tears of Steel shot 08_4a, a green
 screen plate.
-- **Keyer node**: a real green and blue screen keyer (IBK or Keylight
-  style). Screen color picked from the plate or typed in; a matte from
-  the color difference, with gain and balance between the other two
-  channels; black and white clip; edge softening. Plus a **Despill**
-  node (green or blue limited to the average or the max of the other
-  two), with the spill it removed available as a matte. Today a
-  difference key takes 9 nodes (Shuffle, Merge max/minus/min, Grade).
+- Done: **Keyer** and **Despill** nodes. Keyer: a color difference
+  matte against a screen color, the other two channels as a weighted
+  average or their max, gain, black and white clip, softness, and
+  premultiplied, unpremultiplied or matte output. Despill: green or
+  blue limited to the average or max of the other two, with the spill
+  removed available as a matte. A key that took 9 nodes takes 2.
+- **Picking a color from the viewer** into a Color parameter (the
+  Keyer's screen_color, a Grade's whitepoint): a pick button by the
+  parameter, then click or drag a box in the viewer for its average.
+  Until then the screen color is typed in (or read off the viewer's
+  pixel readout).
 - **Read's "auto" colorspace**: auto takes float files to already be in
   the working space (ACEScg). Much footage isn't: Tears of Steel, Blender
   renders and most "linear" EXRs are linear Rec.709, which then looks

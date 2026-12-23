@@ -1,5 +1,6 @@
-// Crop, Reformat, Shuffle, Premult/Unpremult and Blur.
+// Crop, Reformat, Shuffle, Premult/Unpremult, Blur, Keyer and Despill.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -244,6 +245,159 @@ static void testBlur() {
     CHECK_THROWS(e.info(blur, {}), "Blur1: filter must be gaussian or box, not 'triangle'");
 }
 
+// A green screen plate, one column per kind of pixel (each 4 wide), with
+// a Z channel that should pass through.
+//   x 0-3    the screen                (0.05, 0.3, 0.05)
+//   x 4-7    halfway: half the screen's difference  (0.05, 0.175, 0.05)
+//   x 8-11   skin, no greener than its others        (0.4, 0.3, 0.2)
+//   x 12-15  yellow: green, but so is red            (0.3, 0.3, 0.0)
+float plate(int x, int, int c) {
+    static const float px[4][4] = {{0.05f, 0.3f, 0.05f, 7}, {0.05f, 0.175f, 0.05f, 7}, {0.4f, 0.3f, 0.2f, 7},
+                                   {0.3f, 0.3f, 0.0f, 7}};
+    return px[std::clamp(x / 4, 0, 3)][c];
+}
+
+static void testKeyer() {
+    Graph g;
+    auto& src = g.create<SourceNode>("Plate", Box{0, 0, 16, 4}, ChannelList{"R", "G", "B", "Z"}, plate);
+    Node& key = add(g, "Keyer", "Keyer1");
+    g.connect(src, key, 0);
+    key.setParam("screen_color", Color{0.05, 0.3, 0.05, 1});
+    Engine e;
+    CHECK((e.info(key, {}).channels == ChannelList{"R", "G", "B", "A", "Z"}));
+    CHECK((e.info(key, {}).dataWindow == Box{0, 0, 16, 4}));
+
+    // The screen keys to 0, half its difference to 0.5, skin stays solid;
+    // premultiplied by default. Z passes through.
+    Image img = renderChecked(key);
+    auto alpha = [&](int x) { return img.pixel(x, 1)[3]; };
+    CHECK_NEAR(alpha(1), 0.0f);
+    CHECK_NEAR(img.pixel(1, 1)[1], 0.0f);
+    CHECK_NEAR(alpha(5), 0.5f);
+    CHECK_NEAR(img.pixel(5, 1)[1], 0.175f * 0.5f);
+    CHECK(alpha(9) == 1.0f && img.pixel(9, 1)[0] == 0.4f);
+    CHECK_NEAR(alpha(13), 1 - 0.15 / 0.25);  // yellow: green minus the average of red and blue
+    CHECK(img.pixel(13, 1)[4] == 7.0f);
+
+    // Max of the others keeps yellow solid; so does weighting red alone.
+    key.setParam("others", std::string("max"));
+    CHECK(renderChecked(key).pixel(13, 1)[3] == 1.0f);
+    key.setParam("others", std::string("average"));
+    key.setParam("balance", 1.0);
+    img = renderChecked(key);
+    CHECK(alpha(13) == 1.0f);
+    CHECK_NEAR(alpha(1), 0.0f);  // (the screen's own reference changes with it)
+    key.setParam("balance", 0.5);
+
+    // Gain pulls out more; the clips stretch what's left.
+    key.setParam("gain", 2.0);
+    CHECK_NEAR(renderChecked(key).pixel(5, 1)[3], 0.0f);
+    key.setParam("gain", 1.0);
+    key.setParam("clip_white", 0.5);
+    CHECK(renderChecked(key).pixel(5, 1)[3] == 1.0f);
+    key.setParam("clip_black", 0.25);
+    key.setParam("clip_white", 0.75);
+    CHECK_NEAR(renderChecked(key).pixel(5, 1)[3], 0.5f);
+    key.setParam("clip_black", 0.0);
+    key.setParam("clip_white", 1.0);
+
+    // Outputs: the color untouched, or the matte everywhere.
+    key.setParam("output", std::string("unpremultiplied"));
+    img = renderChecked(key);
+    CHECK(img.pixel(5, 1)[1] == 0.175f && img.pixel(1, 1)[1] == 0.3f);
+    key.setParam("output", std::string("matte"));
+    img = renderChecked(key);
+    CHECK_NEAR(img.pixel(5, 1)[0], 0.5f);
+    CHECK_NEAR(img.pixel(5, 1)[2], 0.5f);
+    CHECK(img.pixel(9, 1)[1] == 1.0f && img.pixel(9, 1)[4] == 7.0f);
+
+    // Softness blurs the matte (the same whole or tiled), not past the
+    // input's data window: alpha stays 0 outside it.
+    key.setParam("softness", 4.0);
+    img = renderChecked(key);
+    CHECK(img.pixel(3, 1)[3] > 0.0f && img.pixel(3, 1)[3] < 0.5f);  // the screen, next to the halfway column
+    CHECK(img.pixel(15, 1)[3] < 1.0f);  // the edge of the picture: black beyond it
+    CHECK((e.info(key, {}).dataWindow == Box{0, 0, 16, 4}));
+    key.setParam("softness", 0.0);
+
+    // A blue screen: blue is the screen's channel.
+    auto& blue = g.create<SourceNode>("Blue", Box{0, 0, 4, 4}, ChannelList{"R", "G", "B"},
+                                      [](int x, int, int c) { return c == 2 ? (x < 2 ? 0.5f : 0.1f) : 0.1f; });
+    Node& bkey = add(g, "Keyer", "Keyer2");
+    g.connect(blue, bkey, 0);
+    bkey.setParam("screen_color", Color{0.1, 0.1, 0.5, 1});
+    img = renderChecked(bkey);
+    CHECK_NEAR(img.pixel(0, 0)[3], 0.0f);  // (float pixels against a double color: not exactly 0)
+    CHECK(img.pixel(3, 0)[3] == 1.0f);
+
+    // Problems, named.
+    bkey.setParam("screen_color", Color{0.3, 0.3, 0.3, 1});
+    CHECK_THROWS(e.render(bkey, {}, {0, 0, 4, 4}), "Keyer2: screen_color must have more of one channel");
+    auto& gray = g.create<SourceNode>("Gray", Box{0, 0, 4, 4}, ChannelList{"Y"}, [](int, int, int) { return 1.0f; });
+    g.connect(gray, bkey, 0);
+    CHECK_THROWS(e.info(bkey, {}), "Keyer2: needs an image with R, G and B");
+}
+
+static void testDespill() {
+    Graph g;
+    // Green spill (0.2, 0.5, 0.3), and a pixel with none (0.5, 0.2, 0.3).
+    auto& src = g.create<SourceNode>("Src", Box{0, 0, 2, 1}, ChannelList{"R", "G", "B", "A"}, [](int x, int, int c) {
+        static const float px[2][4] = {{0.2f, 0.5f, 0.3f, 0.8f}, {0.5f, 0.2f, 0.3f, 1}};
+        return px[x][c];
+    });
+    Node& ds = add(g, "Despill", "Despill1");
+    g.connect(src, ds, 0);
+    Image img = renderChecked(ds);
+    CHECK_NEAR(img.pixel(0, 0)[1], 0.25f);  // the average of red and blue
+    CHECK(img.pixel(0, 0)[0] == 0.2f && img.pixel(0, 0)[2] == 0.3f && img.pixel(0, 0)[3] == 0.8f);
+    CHECK(img.pixel(1, 0)[1] == 0.2f);  // nothing to remove
+    ds.setParam("limit", std::string("max"));
+    CHECK_NEAR(renderChecked(ds).pixel(0, 0)[1], 0.3f);
+    ds.setParam("mix", 0.5);
+    CHECK_NEAR(renderChecked(ds).pixel(0, 0)[1], 0.4f);
+    ds.setParam("mix", 1.0);
+    ds.setParam("limit", std::string("average"));
+
+    // The spill taken out, as a matte in R, G, B and A.
+    ds.setParam("output", std::string("spill"));
+    img = renderChecked(ds);
+    CHECK_NEAR(img.pixel(0, 0)[0], 0.25f);
+    CHECK_NEAR(img.pixel(0, 0)[3], 0.25f);
+    CHECK(img.pixel(1, 0)[3] == 0.0f);
+    ds.setParam("output", std::string("despilled"));
+
+    // Blue: limits blue instead.
+    ds.setParam("screen", std::string("blue"));
+    img = renderChecked(ds);
+    CHECK(img.pixel(0, 0)[1] == 0.5f);
+    CHECK_NEAR(img.pixel(1, 0)[2], 0.3f);  // (0.5 + 0.2) / 2 = 0.35: no blue spill
+    ds.setParam("screen", std::string("magenta"));
+    CHECK_THROWS(Engine().render(ds, {}, {0, 0, 2, 1}), "Despill1: screen must be green or blue");
+}
+
+// Despill is linear in brightness, so it commutes with a Keyer's premultiply:
+// key (premultiplied) then despill = key (unpremultiplied), despill, premult.
+static void testKeyThenDespill() {
+    Graph g;
+    auto& src = g.create<SourceNode>("Plate", Box{0, 0, 16, 4}, ChannelList{"R", "G", "B"}, plate);
+    auto keyer = [&](const char* name, const char* output) -> Node& {
+        Node& k = add(g, "Keyer", name);
+        k.setParam("screen_color", Color{0.05, 0.3, 0.05, 1});
+        k.setParam("output", std::string(output));
+        g.connect(src, k, 0);
+        return k;
+    };
+    Node& ds1 = add(g, "Despill", "Despill1");
+    g.connect(keyer("Keyer1", "premultiplied"), ds1, 0);
+    Node& ds2 = add(g, "Despill", "Despill2");
+    g.connect(keyer("Keyer2", "unpremultiplied"), ds2, 0);
+    Node& pm = add(g, "Premult", "Premult1");
+    g.connect(ds2, pm, 0);
+    const Image a = renderChecked(ds1), b = renderChecked(pm);
+    for (int x : {1, 5, 9, 13})
+        for (int c = 0; c < 4; ++c) CHECK_NEAR(a.pixel(x, 1)[c], b.pixel(x, 1)[c]);
+}
+
 int main() {
     try {
         testCrop();
@@ -251,6 +405,9 @@ int main() {
         testShuffle();
         testPremult();
         testBlur();
+        testKeyer();
+        testDespill();
+        testKeyThenDespill();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

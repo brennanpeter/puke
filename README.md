@@ -18,7 +18,8 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   downstream of it. Images are float32 with any named channels, and keep
   EXR-style data and display windows.
 - **Nodes**: Read, Write, Constant, Grade, Merge, Transform, Crop,
-  Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Backdrop.
+  Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Keyer,
+  Despill, Backdrop.
 - **OpenFX plugins**: filters, generators and transitions, with plugin
   overlays drawn in the viewer.
 - **Color**: OpenColorIO 2. puke uses `$OCIO` when it's set, and
