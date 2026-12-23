@@ -24,6 +24,8 @@
 #include "Document.h"
 #include "OverlayRenderer.h"
 #include "ParamInteractWidget.h"
+#include "puke/color/ColorConfig.h"
+#include "puke/nodes/ReadNode.h"
 #include "puke/ofx/Overlay.h"
 
 namespace pukegui {
@@ -92,6 +94,7 @@ PropertiesPanel::PropertiesPanel(Document& doc, QWidget* parent) : QScrollArea(p
         if (n == node_) refresh();
     });
     connect(&doc_, &Document::frameChanged, this, &PropertiesPanel::refresh);  // animated values
+    connect(&doc_, &Document::settingsChanged, this, &PropertiesPanel::refresh);  // Read's auto color space
     rebuild();
 }
 
@@ -106,6 +109,44 @@ OverlayRenderer& PropertiesPanel::renderer() {
 
 void PropertiesPanel::refresh() {
     for (auto& f : refreshers_) f();
+}
+
+// Under a Read's colorspace: what "auto" chose for the file and why, since
+// that decides how the footage looks. It opens the file, so only when
+// something it depends on changes, not on every frame.
+void PropertiesPanel::addAutoColorSpace(QFormLayout* form, puke::ReadNode& read) {
+    auto* note = new QLabel;
+    note->setObjectName("autoColorSpace");
+    note->setWordWrap(true);
+    note->setStyleSheet("color: #999;");
+    form->addRow("", note);
+    auto last = std::make_shared<std::string>("\n");  // nothing shown yet
+    refreshers_.push_back([this, note, &read, last] {
+        const puke::RenderContext ctx = doc_.settings().context(doc_.frame());
+        std::string path;
+        try {
+            path = read.resolvePath(ctx);
+        } catch (const puke::Error&) {
+        }
+        const std::string state = path + '\n' + read.param<std::string>("colorspace", "auto") + '\n' +
+                                  ctx.floatColorSpace;
+        if (state == *last) return;
+        *last = state;
+        QString text;
+        try {
+            if (const auto chosen = read.autoColorSpace(ctx)) {
+                std::string name = chosen->colorspace;
+                try {
+                    name = puke::ColorConfig::current()->resolve(name);  // a role: the space it names
+                } catch (const puke::Error&) {
+                }
+                text = QString("auto chose %1: %2").arg(QString::fromStdString(name), QString::fromStdString(chosen->reason));
+            }
+        } catch (const puke::Error&) {
+        }  // no file yet, or it can't be opened: the viewer says so
+        note->setText(text);
+        note->setVisible(!text.isEmpty());
+    });
 }
 
 void PropertiesPanel::rebuild() {
@@ -377,6 +418,8 @@ void PropertiesPanel::rebuild() {
         h->addWidget(keyButton);
         h->addWidget(reset);
         form->addRow(label, row);
+        if (key == "colorspace")
+            if (auto* read = dynamic_cast<puke::ReadNode*>(&node)) addAutoColorSpace(form, *read);
 
         refreshers_.push_back([this, refreshValue, label, reset, keyButton, &node, key] {
             refreshValue();

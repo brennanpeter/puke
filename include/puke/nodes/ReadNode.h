@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 #include "puke/graph/Node.h"
@@ -14,9 +15,12 @@ namespace puke {
 //   last      (int, optional)     last frame of the sequence
 //   outside   (string, "hold")    frames outside [first, last]: "hold", "black" or "error"
 //   colorspace (string, "auto")   the file's color space (or an OCIO role). "auto":
-//                                 float and half files are taken to be in the working
-//                                 space already; integer files (8-, 16-bit) are sRGB,
-//                                 via the config's "matte_paint" role.
+//                                 float and half files by their chromaticities (EXR)
+//                                 when they're linear Rec.709, ACEScg or ACES2065-1,
+//                                 otherwise the project's default for float files
+//                                 (RenderContext::floatColorSpace, linear Rec.709
+//                                 unless changed); integer files (8-, 16-bit) are
+//                                 sRGB, via the config's "matte_paint" role.
 //
 // Pixels are returned as float32, converted into the working space (the
 // config's scene_linear role; see ColorConfig).
@@ -49,6 +53,16 @@ public:
     // The file path that would be read for this context, or "" if the frame
     // is outside the range and `outside` is "black".
     std::string resolvePath(const RenderContext& ctx) const;
+
+    // What "auto" chose for the file this context reads, and why, so a user
+    // interface can show it. Empty when colorspace isn't "auto" or no file is
+    // read (outside the range, with outside "black"). Throws if the file
+    // can't be opened.
+    struct AutoColorSpace {
+        std::string colorspace;  // as given to the config (may be a role)
+        std::string reason;      // "the file's chromaticities", ...
+    };
+    std::optional<AutoColorSpace> autoColorSpace(const RenderContext& ctx) const;
 
 private:
     ImageInfo fileInfo(const RenderContext& ctx) const;

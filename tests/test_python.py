@@ -438,6 +438,15 @@ class ProjectTests(TempDirTest):
             g.frame_range = (10, 5)
         self.assertEqual(g.frame_range, (1001, 1100))
 
+    def test_float_colorspace(self):
+        g = puke.Graph()
+        self.assertEqual(g.float_colorspace, "Linear Rec.709 (sRGB)")
+        g.float_colorspace = "ACEScg"
+        self.assertEqual(puke.Graph.from_json(g.to_json()).float_colorspace, "ACEScg")
+        with self.assertRaisesRegex(puke.Error, "can't be empty"):
+            g.float_colorspace = ""
+        self.assertEqual(g.float_colorspace, "ACEScg")
+
     def test_format(self):
         # Renders use the node's graph's project format.
         g = puke.Graph()

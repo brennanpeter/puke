@@ -11,7 +11,7 @@ namespace pukegui {
 class Document;
 
 // Edit > Project Settings (S in the node graph): the project's format, frame
-// range and fps. OK applies them as one undoable edit.
+// range, fps and the color space of float files that don't say (Read's auto). OK applies them as one undoable edit.
 class ProjectSettingsDialog : public QDialog {
     Q_OBJECT
 public:
@@ -34,6 +34,7 @@ private:
     QSpinBox* first_;
     QSpinBox* last_;
     QDoubleSpinBox* fps_;
+    QComboBox* floatColorSpace_;
 };
 
 }  // namespace pukegui

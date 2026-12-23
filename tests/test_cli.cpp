@@ -48,14 +48,17 @@ static Result run(const std::string& args) {
 
 static float frameValue(int x, int y, int c, int frame) { return 0.001f * x + 0.01f * y + 0.1f * c + frame; }
 
+// Untagged, like most footage: linear Rec.709 in, linear Rec.709 out.
 static void makeSequence() {
     for (int f = 1001; f <= 1003; ++f) {
         test::ExrOptions o;
+        o.chromaticities.reset();
         o.dataWindow = o.displayWindow = {0, 0, 16, 8};
         test::writeImage((g_dir / ("plate." + std::to_string(f) + ".exr")).string(), o,
                          [f](int x, int y, int c) { return frameValue(x, y, c, f); });
     }
     test::ExrOptions o;
+    o.chromaticities.reset();
     o.dataWindow = o.displayWindow = {0, 0, 16, 8};
     test::writeImage((g_dir / "still.exr").string(), o, [](int, int, int c) { return 0.25f * c; });
 }
@@ -109,7 +112,7 @@ static void testRenderSequence() {
     for (int f = 1001; f <= 1003; ++f) {
         const fs::path file = g_dir / ("out/shot." + std::to_string(f) + ".exr");
         CHECK(fs::exists(file));
-        CHECK(pixel(file, 5, 3, 2) == frameValue(5, 3, 2, f));
+        CHECK(std::fabs(pixel(file, 5, 3, 2) - frameValue(5, 3, 2, f)) < 1e-3);  // via ACEScg and back
         CHECK(r.output.find("frame " + std::to_string(f) + " -> out/shot." + std::to_string(f) + ".exr") !=
               std::string::npos);
     }
@@ -129,7 +132,7 @@ static void testRenderSequence() {
     // expect clamp(sRGB colour / alpha) * alpha, within two quantisation steps.
     puke::Image expected(puke::Box{0, 0, 1, 1}, {"R", "G", "B", "A"});
     for (int c = 0; c < 4; ++c) expected.pixel(0, 0)[c] = 0.25f * c;  // still.exr
-    puke::ColorConfig::builtin()->convert(expected, "scene_linear", "sRGB - Texture");
+    puke::ColorConfig::builtin()->convert(expected, "Linear Rec.709 (sRGB)", "sRGB - Texture");  // untagged: Rec.709
     for (int c = 0; c < 3; ++c) {
         const float stored = std::clamp(expected.pixel(0, 0)[c] / 0.75f, 0.0f, 1.0f) * 0.75f;
         CHECK(std::fabs(pixel(g_dir / "held.0002.png", 0, 0, c) - stored) < 2.0f / 255);

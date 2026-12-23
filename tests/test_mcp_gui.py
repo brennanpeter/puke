@@ -77,6 +77,10 @@ async def main():
             check(g["live"] is True and g["nodes"] == [] and g["unsaved_changes"] is False, f"live: {g}")
 
             data(await call("set_project", first_frame=1, last_frame=10, width=64, height=36))
+            r = data(await call("set_project", float_colorspace="ACEScg"))
+            check(r["float_colorspace"] == "ACEScg", f"float_colorspace set in puke_gui: {r}")
+            r = await call("set_project", float_colorspace="Not A Space")
+            check(field(r, "is_error") and "no color space" in text(r), "an unknown float_colorspace is refused")
             c = data(await call("create_node", type="Constant", name="BG", params={"color": [0.2, 0.3, 0.4, 1]}))
             check(c["name"] == "BG" and c["params"]["color"] == [0.2, 0.3, 0.4, 1], f"created: {c}")
             gr = data(await call("create_node", type="Grade", inputs=["BG"], params={"multiply": 2.0}))

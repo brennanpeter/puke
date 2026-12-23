@@ -169,6 +169,22 @@ static void testSettings() {
     CHECK_THROWS(projectFromJson(head + R"([1, 2]})", "p"), "p: settings: must be an object");
     CHECK_THROWS(g.setSettings({5, 4, 24}), "before the first");
     CHECK((g.settings() == ProjectSettings{1, 1, 24, {2048, 858}}));  // unchanged
+
+    // The float color space: written only when changed (so older puke can
+    // still read the file), and read back.
+    CHECK(projectToJson(g).find("float_colorspace") == std::string::npos);
+    ProjectSettings aces = g.settings();
+    aces.floatColorSpace = "ACEScg";
+    g.setSettings(aces);
+    CHECK(projectToJson(g).find(R"("float_colorspace": "ACEScg")") != std::string::npos);
+    CHECK((projectFromJson(projectToJson(g)).settings() == aces));
+    CHECK(projectFromJson(head + R"({"float_colorspace": "ACES2065-1"}})").settings().floatColorSpace == "ACES2065-1");
+    CHECK(projectFromJson(head + R"({"fps": 25}})").settings().floatColorSpace == "Linear Rec.709 (sRGB)");
+    CHECK_THROWS(projectFromJson(head + R"({"float_colorspace": 3}})", "p"), "'float_colorspace' must be a string");
+    CHECK_THROWS(projectFromJson(head + R"({"float_colorspace": ""}})", "p"), "p: settings: the color space for float files can't be empty");
+    // Renders get it through the settings' context.
+    const RenderContext ctx = aces.context(12, 0.5);
+    CHECK(ctx.frame == 12 && ctx.scale == 0.5 && ctx.format == aces.format && ctx.floatColorSpace == "ACEScg");
 }
 
 static void testSomeNodes() {

@@ -41,6 +41,7 @@
 #include "CurveEditor.h"
 #include "ProjectSettingsDialog.h"
 #include "PropertiesPanel.h"
+#include "puke/color/ColorConfig.h"
 #include "RenderDialog.h"
 #include "RotoTool.h"
 #include "TestUtil.h"
@@ -748,6 +749,53 @@ int main(int argc, char** argv) {
             CHECK(!viewer.busy() && !viewer.cachedFrames().empty());
             undo.undo();
             doc.removeNode(c);
+        }
+
+        // --- Float files that don't say what they're in: the project's float
+        // color space, shown under the Read's colorspace, and set in the
+        // project settings.
+        {
+            QUndoStack& undo = doc.undoStack();
+            test::ExrOptions untagged = o;
+            untagged.chromaticities.reset();
+            test::writeImage((dir / "untagged.exr").string(), untagged, plate);
+            puke::Image asRec709(puke::Box{10, 20, 11, 21}, {"R", "G", "B", "A"});
+            for (int c = 0; c < 4; ++c) asRec709.pixel(10, 20)[c] = plate(10, 20, c);
+            puke::ColorConfig::builtin()->convert(asRec709, "Linear Rec.709 (sRGB)", "ACEScg");
+
+            puke::Node& r = doc.createNode("Read", {1400, 0});
+            doc.setParam(r, "file", (dir / "untagged.exr").string());
+            doc.setSelected(&r);
+            doc.setViewed(&r);
+            CHECK(waitForRender(viewer));
+            CHECK(std::fabs(viewerPixel(viewer, 10, 20, 0) - asRec709.pixel(10, 20)[0]) < 1e-4f);
+            auto note = [&] {
+                auto* label = find<QLabel>(w.properties(), "autoColorSpace");
+                return label && !label->isHidden() ? label->text() : QString();
+            };
+            CHECK(note().contains("Linear Rec.709 (sRGB)") && note().contains("doesn't say"));
+
+            ProjectSettingsDialog dlg(doc);
+            auto* floats = find<QComboBox>(dlg, "settingsFloatColorSpace");
+            CHECK(floats && floats->currentText() == "Linear Rec.709 (sRGB)");
+            if (floats) floats->setCurrentText("ACEScg");
+            const int steps = undo.index();
+            CHECK(dlg.apply());
+            CHECK(doc.settings().floatColorSpace == "ACEScg" && undo.index() == steps + 1);
+            CHECK(note().contains("ACEScg") && !note().contains("Rec.709"));
+            CHECK(waitFor([&] {
+                return !viewer.busy() && std::fabs(viewerPixel(viewer, 10, 20, 0) - plate(10, 20, 0)) < 1e-6f;
+            }));
+
+            // A file that says (tagged ACEScg, like the other test plates)
+            // wins over the setting; an explicit colorspace needs no note.
+            undo.undo();
+            CHECK(doc.settings().floatColorSpace == "Linear Rec.709 (sRGB)" && note().contains("Rec.709"));
+            doc.setParam(r, "file", (dir / "plate.exr").string());
+            CHECK(note().contains("ACEScg") && note().contains("chromaticities"));
+            doc.setParam(r, "colorspace", std::string("ACEScct"));
+            CHECK(note().isEmpty());
+            doc.removeNode(r);
         }
 
         // --- Drawing and editing a Roto shape in the viewer.

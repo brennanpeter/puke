@@ -11,7 +11,7 @@
 #include <thread>
 #include <vector>
 
-#include "puke/core/Format.h"
+#include "puke/graph/Graph.h"
 
 namespace puke {
 class Snapshot;
@@ -35,7 +35,7 @@ class RenderJob : public QObject {
 public:
     // Snapshots the Writes here, on the editing thread. Throws puke::Error if
     // one can't be rendered (e.g. an unconnected input) or last < first.
-    RenderJob(const std::vector<puke::WriteNode*>& writes, int first, int last, const puke::Format& format,
+    RenderJob(const std::vector<puke::WriteNode*>& writes, int first, int last, const puke::ProjectSettings& project,
               QObject* parent = nullptr);
     ~RenderJob() override;
 
@@ -70,7 +70,7 @@ private:
 
     std::vector<Task> tasks_;
     int first_, last_, total_;
-    puke::Format format_;
+    puke::ProjectSettings project_;
     int failures_ = 0;
     bool running_ = false;
     std::atomic<bool> cancel_{false};

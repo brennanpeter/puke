@@ -24,7 +24,11 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   overlays drawn in the viewer and plugins' own parameter controls in the
   properties panel.
 - **Color**: OpenColorIO 2. puke uses `$OCIO` when it's set, and
-  otherwise a small built-in config.
+  otherwise a small built-in config. Read's "auto" color space goes by an
+  EXR's chromaticities when it has them; float files that don't say are
+  linear Rec.709 (Blender, Houdini and most footage), or whatever the
+  project settings say (ACEScg for files from an ACES pipeline). The Read
+  shows what auto chose.
 - **Animation**: keyframes on every parameter (smooth, linear or
   constant, with optional key tangents), and a curve editor.
 - **Projects**: text project files (`.puke`, JSON), meant to be easy to

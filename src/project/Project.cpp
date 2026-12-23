@@ -228,6 +228,8 @@ std::string projectToJson(const Graph& graph) {
                                {"last_frame", s.lastFrame},
                                {"fps", s.fps},
                                {"format", Json{{"width", s.format.width}, {"height", s.format.height}}}};
+    if (s.floatColorSpace != ProjectSettings{}.floatColorSpace)  // only when changed: older puke can't read it
+        doc["settings"]["float_colorspace"] = s.floatColorSpace;
     doc["nodes"] = std::move(nodes);
     return doc.dump(2) + "\n";
 }
@@ -264,7 +266,7 @@ Graph projectFromJson(const std::string& text, const std::string& source) {
     if (auto it = doc.find("settings"); it != doc.end()) {
         const Where where{source, "settings"};
         if (!it->is_object()) where.fail(std::string("must be an object, not ") + kindOf(*it));
-        checkKeys(where, *it, {"first_frame", "last_frame", "fps", "format"});
+        checkKeys(where, *it, {"first_frame", "last_frame", "fps", "format", "float_colorspace"});
         ProjectSettings s;
         auto frame = [&](const char* key, int& out) {
             if (!it->contains(key)) return;
@@ -278,6 +280,8 @@ Graph projectFromJson(const std::string& text, const std::string& source) {
             if (!(*it)["fps"].is_number()) where.fail("'fps' must be a number, not " + std::string(kindOf((*it)["fps"])));
             s.fps = (*it)["fps"].get<double>();
         }
+        if (it->contains("float_colorspace"))
+            s.floatColorSpace = require(where, *it, "float_colorspace", Json::value_t::string, "a string").get<std::string>();
         if (auto f = it->find("format"); f != it->end()) {
             const Where fw{source, "settings: format"};
             if (!f->is_object()) fw.fail(std::string("must be an object, not ") + kindOf(*f));

@@ -118,6 +118,7 @@ void Graph::setSettings(const ProjectSettings& settings) {
     const Format& f = settings.format;
     if (f.width < 1 || f.height < 1 || f.width > 65536 || f.height > 65536)
         throw Error("the format (" + f.str() + ") must be 1 to 65536 pixels each way");
+    if (settings.floatColorSpace.empty()) throw Error("the color space for float files can't be empty");
     settings_ = settings;
 }
 

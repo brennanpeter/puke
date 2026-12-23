@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <array>
+#include <optional>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -117,12 +119,18 @@ private:
     PixelFn fn_;
 };
 
+// EXR chromaticities (red, green, blue, white xy).
+constexpr std::array<float, 8> kAcesCgChromaticities{0.713f, 0.293f, 0.165f, 0.830f, 0.128f, 0.044f, 0.32168f, 0.33767f};
+constexpr std::array<float, 8> kRec709Chromaticities{0.64f, 0.33f, 0.30f, 0.60f, 0.15f, 0.06f, 0.3127f, 0.3290f};
+
 struct ExrOptions {
     puke::Box dataWindow{0, 0, 32, 32};
     puke::Box displayWindow{0, 0, 32, 32};
     puke::ChannelList channels{"R", "G", "B", "A"};
     OIIO::TypeDesc type = OIIO::TypeDesc::FLOAT;
     int tileSize = 0;  // 0 = scanline file
+    // Tagged ACEScg by default, so Read's auto takes the values as they are.
+    std::optional<std::array<float, 8>> chromaticities = kAcesCgChromaticities;
 };
 
 // Writes an image file with OIIO directly, independent of the code under test.
@@ -141,6 +149,8 @@ inline void writeImage(const std::string& path, const ExrOptions& o, const Pixel
     for (int c = 0; c < nch; ++c)
         if (o.channels[c] == "A") spec.alpha_channel = c;
     if (o.tileSize > 0) spec.tile_width = spec.tile_height = o.tileSize;
+    if (o.chromaticities)
+        spec.attribute("chromaticities", OIIO::TypeDesc(OIIO::TypeDesc::FLOAT, 8), o.chromaticities->data());
 
     std::vector<float> px(static_cast<std::size_t>(d.area()) * nch);
     for (int y = d.y0; y < d.y1; ++y)

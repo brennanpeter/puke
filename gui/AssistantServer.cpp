@@ -12,6 +12,7 @@
 
 #include "Document.h"
 #include "Viewer.h"
+#include "puke/color/ColorConfig.h"
 #include "puke/graph/Graph.h"
 #include "puke/project/Project.h"
 
@@ -277,6 +278,10 @@ std::string AssistantServer::handle(const std::string& line) {
             if (auto v = opt<double>(params, "fps")) s.fps = *v;
             if (auto v = opt<int>(params, "width")) s.format.width = *v;
             if (auto v = opt<int>(params, "height")) s.format.height = *v;
+            if (auto v = opt<std::string>(params, "float_colorspace")) {
+                if (!puke::ColorConfig::current()->has(*v)) throw Refused("no color space '" + *v + "' in the OCIO config");
+                s.floatColorSpace = *v;
+            }
             if (s.lastFrame < s.firstFrame) throw Refused("the last frame is before the first");
             if (s.format.width <= 0 || s.format.height <= 0 || s.fps <= 0)
                 throw Refused("the format and fps must be more than 0");

@@ -19,6 +19,7 @@
 #include "puke/core/Image.h"
 #include "puke/color/Display.h"
 #include "puke/engine/Snapshot.h"
+#include "puke/graph/Graph.h"
 #include "puke/ofx/Overlay.h"
 #include "OverlayRenderer.h"
 
@@ -39,7 +40,7 @@ class Document;
 struct ViewRequest {
     std::shared_ptr<puke::Snapshot> snapshot;
     double frame = 1;
-    puke::Format format;  // the project's
+    puke::ProjectSettings project;  // its format and color defaults
     std::string display, view;
     double exposure = 0;  // stops
     int channel = 0;      // 0 RGB, 1 R, 2 G, 3 B, 4 A
@@ -243,7 +244,7 @@ private:
     // What the keys are made from, as of the last refreshKeys().
     std::shared_ptr<puke::Snapshot> current_;
     QString snapshotError_;
-    puke::Format format_;
+    puke::ProjectSettings project_;
     double scale_ = 1;
     std::uint64_t settingsKey_ = 0;
     quint64 shown_ = 0;  // serial of what's on screen

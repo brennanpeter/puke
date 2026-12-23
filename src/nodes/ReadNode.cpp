@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <OpenImageIO/imageio.h>
@@ -46,7 +47,42 @@ ImageInfo infoFromSpec(const OIIO::ImageSpec& s) {
     return info;
 }
 
+// Primaries and white point (xy for red, green, blue, white), as in an EXR's
+// chromaticities attribute, for the color spaces "auto" can recognize.
+struct KnownPrimaries {
+    const char* colorspace;
+    float xy[8];
+};
+constexpr KnownPrimaries kKnownPrimaries[] = {
+    {"Linear Rec.709 (sRGB)", {0.64f, 0.33f, 0.30f, 0.60f, 0.15f, 0.06f, 0.3127f, 0.3290f}},
+    {"ACEScg", {0.713f, 0.293f, 0.165f, 0.830f, 0.128f, 0.044f, 0.32168f, 0.33767f}},
+    {"ACES2065-1", {0.7347f, 0.2653f, 0.0f, 1.0f, 0.0001f, -0.077f, 0.32168f, 0.33767f}},
+};
+
+// What "auto" means for a file: float files by their chromaticities, or
+// the project's default when they have none (or ones not known here);
+// integer files are display-referred, so sRGB.
+ReadNode::AutoColorSpace chooseAuto(const OIIO::ImageSpec& spec, const std::string& floatDefault) {
+    if (!spec.format.is_floating_point()) return {"matte_paint", "an integer file, so sRGB"};
+    const auto* chroma = spec.find_attribute("chromaticities", OIIO::TypeDesc(OIIO::TypeDesc::FLOAT, 8));
+    if (!chroma) return {floatDefault, "the file doesn't say, so the project's default for float files"};
+    const float* xy = static_cast<const float*>(chroma->data());
+    for (const auto& known : kKnownPrimaries) {
+        bool same = true;
+        for (int i = 0; i < 8; ++i) same = same && std::fabs(xy[i] - known.xy[i]) < 0.002f;
+        if (same && ColorConfig::current()->has(known.colorspace)) return {known.colorspace, "the file's chromaticities"};
+    }
+    return {floatDefault, "the file's chromaticities aren't ones puke knows, so the project's default for float files"};
+}
+
 }  // namespace
+
+std::optional<ReadNode::AutoColorSpace> ReadNode::autoColorSpace(const RenderContext& ctx) const {
+    if (param<std::string>("colorspace", "auto") != "auto") return std::nullopt;
+    const std::string path = resolvePath(ctx);
+    if (path.empty()) return std::nullopt;
+    return chooseAuto(openFile(name(), path).spec, ctx.floatColorSpace);
+}
 
 std::string ReadNode::resolvePath(const RenderContext& ctx) const {
     const auto pattern = param<std::string>("file");
@@ -94,6 +130,7 @@ void ReadNode::appendHash(Hasher& h, const RenderContext& ctx) const {
     const auto mtime = std::filesystem::last_write_time(path, ec);
     if (!ec) h.add(static_cast<long long>(mtime.time_since_epoch().count()));
     h.add(ColorConfig::current()->hash());
+    h.add(ctx.floatColorSpace);
 }
 
 ImageInfo ReadNode::computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const>) const {
@@ -154,10 +191,9 @@ Image ReadNode::readRegion(const RenderContext& ctx, const Box& region) const {
         std::memcpy(out.pixel(want.x0, y), src, copyBytes);
     }
 
-    // Into the working space. "auto": float files are already there; integer
-    // files are display-referred, so sRGB.
+    // Into the working space.
     std::string colorspace = param<std::string>("colorspace", "auto");
-    if (colorspace == "auto") colorspace = f.spec.format.is_floating_point() ? "scene_linear" : "matte_paint";
+    if (colorspace == "auto") colorspace = chooseAuto(f.spec, ctx.floatColorSpace).colorspace;
     try {
         ColorConfig::current()->convert(out, colorspace, "scene_linear", want);
     } catch (const Error& e) {
@@ -173,7 +209,7 @@ std::vector<ParamSpec> ReadNode::paramSpecs() const {
         optional(make("first", Kind::Int, 1, "First frame of the sequence", 0, 2000)),
         optional(make("last", Kind::Int, 1, "Last frame of the sequence", 0, 2000)),
         choice("outside", {"hold", "black", "error"}, "hold", "Frames outside first..last"),
-        colorSpace("colorspace", "auto", "The file's color space (auto: float files linear, integer files sRGB)", true),
+        colorSpace("colorspace", "auto", "The file's color space (auto: float files by their chromaticities, else the project's float default; integer files sRGB)", true),
     };
 }
 

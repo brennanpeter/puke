@@ -2,12 +2,15 @@
 
 #include <QScrollArea>
 
+class QFormLayout;
+
 #include <functional>
 #include <memory>
 #include <vector>
 
 namespace puke {
 class Node;
+class ReadNode;
 }
 
 namespace pukegui {
@@ -27,6 +30,7 @@ public:
 
 private:
     void rebuild();
+    void addAutoColorSpace(QFormLayout* form, puke::ReadNode& read);
     void refresh();  // re-read values into the existing controls
     OverlayRenderer& renderer();  // for parameter interacts, made on first use
 

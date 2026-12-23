@@ -93,14 +93,14 @@ void RenderWorker::run() {
         QElapsedTimer timer;
         timer.start();
         try {
-            puke::RenderContext ctx{req.frame, req.format, req.scale};
+            puke::RenderContext ctx = req.project.context(req.frame, req.scale);
             ctx.cancel = &cancel_;
             res.scale = req.scale;
             const puke::ImageInfo info = engine.info(*req.snapshot, ctx);
             res.displayWindow = info.displayWindow;
             // At full size, asked for rather than scaled back up (rounding).
             res.fullFrame = req.scale == 1 ? info.displayWindow
-                                       : engine.info(*req.snapshot, {req.frame, req.format, 1.0}).displayWindow;
+                                       : engine.info(*req.snapshot, req.project.context(req.frame)).displayWindow;
             // The frame, plus whatever overscan exists around it (up to a
             // quarter of the frame size on each side).
             const puke::Box& f = info.displayWindow;
@@ -548,7 +548,7 @@ void Viewer::requestRender() {
 void Viewer::refreshKeys() {
     puke::Node* node = doc_.viewed();
     title_->setText(node ? QString("<b>%1</b>").arg(QString::fromStdString(node->name())) : QString());
-    format_ = doc_.settings().format;
+    project_ = doc_.settings();
     scale_ = proxy_->currentData().toDouble();
     puke::Hasher h;
     h.add(std::string_view(display_->currentText().toStdString()))
@@ -588,7 +588,7 @@ std::uint64_t Viewer::keyFor(int frame) const {
     if (!current_) return 0;
     try {
         puke::Hasher h;
-        h.add(puke::Engine::renderKey(*current_, {double(frame), format_, scale_})).add(settingsKey_);
+        h.add(puke::Engine::renderKey(*current_, project_.context(frame, scale_))).add(settingsKey_);
         return std::max<std::uint64_t>(h.value(), 1);
     } catch (const std::exception&) {
         return 0;  // rendering it will report the error
@@ -599,7 +599,7 @@ ViewRequest Viewer::makeRequest(int frame) const {
     ViewRequest req;
     req.snapshot = current_;
     req.frame = frame;
-    req.format = format_;
+    req.project = project_;
     req.visible = canvas_->visibleRegion();
     req.scale = scale_;
     req.display = display_->currentText().toStdString();
