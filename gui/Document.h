@@ -52,6 +52,12 @@ public:
     void setSelected(puke::Node* node);
     void setViewed(puke::Node* node);
 
+    // Picking a color from the viewer (the properties panel's pick button):
+    // the selected node's Color parameter that clicks in the viewer set, if
+    // any. Selecting another node stops it.
+    const std::string& colorPick() const { return colorPick_; }
+    void setColorPick(const std::string& param);  // "" stops
+
     // --- edits (each one undoable)
 
     // Creates a node of `type` (a registry name, e.g. "Grade" or
@@ -139,6 +145,7 @@ signals:
     void renderNeeded();                   // what the viewer shows may have changed
     void frameChanged(int frame);
     void settingsChanged();
+    void colorPickChanged();
 
 private:
     friend class DocCommand;
@@ -162,6 +169,7 @@ private:
     QUndoStack undo_;
     puke::Node* selected_ = nullptr;
     puke::Node* viewed_ = nullptr;
+    std::string colorPick_;  // a parameter of selected_
     int frame_ = 1;
 };
 

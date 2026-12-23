@@ -222,8 +222,16 @@ Document::~Document() {
 
 void Document::setSelected(puke::Node* node) {
     if (node == selected_) return;
+    setColorPick({});
     selected_ = node;
     emit selectionChanged();
+}
+
+void Document::setColorPick(const std::string& param) {
+    if (!param.empty() && !selected_) return;
+    if (param == colorPick_) return;
+    colorPick_ = param;
+    emit colorPickChanged();
 }
 
 void Document::setFrame(int frame) {
@@ -530,6 +538,7 @@ void Document::setSettings(const puke::ProjectSettings& settings) {
 
 void Document::resetTo(std::unique_ptr<puke::Graph> graph, const QString& path, puke::Node* viewed) {
     undo_.clear();
+    setColorPick({});
     selected_ = nullptr;
     viewed_ = viewed;
     graph_ = std::move(graph);

@@ -100,6 +100,11 @@ private:
     std::thread thread_;
 };
 
+// The average color of `img` over `box` (its pixels, clipped to what it
+// has): R, G and B, and A (1 when it has none). None when the box misses
+// the image or it has no R, G and B.
+std::optional<puke::Color> averageColor(const puke::Image& img, const puke::Box& box);
+
 // Shows the latest result: pan, zoom, display window outline, pixel readout.
 // Only the part on screen is rendered (with a margin), so a big plate
 // viewed zoomed in costs what's visible; zooming and panning render what's
@@ -134,12 +139,21 @@ public:
         std::function<void()> done;                      // a gesture ended: close its undo step
     };
     void setOverlay(OverlayHooks hooks);
+
+    // Picking a color: a click takes the pixel under it, a drag the average
+    // of a box, from the working-space pixels (before the view's display
+    // transform and exposure). It takes the mouse before overlays and the
+    // Roto tool; Escape stops.
+    void setPicking(bool on);
+    bool picking() const { return picking_; }
     // The OFX view for the overlay now (the hooks' view plus zoom and size).
     puke::ofx::Overlay::View overlayView() const;
     OverlayRenderer& overlayRenderer() { return overlayRenderer_; }
 
 signals:
     void viewChanged();  // zoom, pan or size changed
+    void colorPicked(puke::Color color);
+    void pickStopped();  // Escape while picking
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -167,6 +181,11 @@ private:
     bool panning_ = false;
     QPoint lastMouse_;
     QString readout_;
+    bool picking_ = false;
+    std::optional<std::pair<QPointF, QPointF>> pickDrag_;  // image coordinates, while the mouse is down
+
+    // The picture's pixels (at its proxy scale) under the box from a to b.
+    puke::Box pickBox(QPointF a, QPointF b) const;
 };
 
 // The viewer panel: toolbar (display, view, exposure, channels) and canvas.
