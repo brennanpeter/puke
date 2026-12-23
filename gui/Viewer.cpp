@@ -230,6 +230,16 @@ void ViewerCanvas::paintEvent(QPaintEvent*) {
                                                    puke::ofx::Overlay::canonicalRect(v, a.x(), a.y(), b.x(), b.y()));
         if (!img.isNull()) p.drawImage(QPoint(0, 0), img);
     }
+    if (picking_)
+        p.drawText(rect().adjusted(8, 6, -8, -6), Qt::AlignTop | Qt::AlignLeft,
+                   "Picking a color: click, or drag a box for its average. Escape stops.");
+    if (pickDrag_) {
+        const QRectF box(toWidget(pickDrag_->first), toWidget(pickDrag_->second));
+        p.setPen(QPen(QColor(255, 255, 255), 1, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(box.normalized());
+        p.setPen(QColor(200, 200, 200));
+    }
     if (!readout_.isEmpty()) p.drawText(rect().adjusted(8, 6, -8, -6), Qt::AlignBottom | Qt::AlignLeft, readout_);
     const QString msg = !message_.isEmpty() ? message_ : result_.error;
     if (!msg.isEmpty()) {
@@ -272,12 +282,49 @@ void ViewerCanvas::setTool(RotoTool* tool) {
 // Hits within 6 screen pixels.
 constexpr double kHitPixels = 6;
 
+std::optional<puke::Color> averageColor(const puke::Image& img, const puke::Box& box) {
+    const int r = img.channelIndex("R"), g = img.channelIndex("G"), b = img.channelIndex("B"), a = img.channelIndex("A");
+    const puke::Box area = box.intersect(img.region());
+    if (r < 0 || g < 0 || b < 0 || area.empty()) return std::nullopt;
+    puke::Color sum{0, 0, 0, 0};
+    for (int y = area.y0; y < area.y1; ++y)
+        for (int x = area.x0; x < area.x1; ++x) {
+            const float* p = img.pixel(x, y);
+            sum[0] += p[r];
+            sum[1] += p[g];
+            sum[2] += p[b];
+            sum[3] += a >= 0 ? p[a] : 1.0;
+        }
+    for (double& v : sum) v /= static_cast<double>(area.area());
+    return sum;
+}
+
+void ViewerCanvas::setPicking(bool on) {
+    if (on == picking_) return;
+    picking_ = on;
+    pickDrag_.reset();
+    setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+    update();
+}
+
+puke::Box ViewerCanvas::pickBox(QPointF a, QPointF b) const {
+    const double s = result_.scale;
+    return {int(std::floor(std::min(a.x(), b.x()) * s)), int(std::floor(std::min(a.y(), b.y()) * s)),
+            int(std::floor(std::max(a.x(), b.x()) * s)) + 1, int(std::floor(std::max(a.y(), b.y()) * s)) + 1};
+}
+
 void ViewerCanvas::mousePressEvent(QMouseEvent* e) {
     setFocus();
     if (e->button() == Qt::MiddleButton || (e->button() == Qt::LeftButton && (e->modifiers() & Qt::AltModifier))) {
         panning_ = true;
         lastMouse_ = e->pos();
         fitted_ = false;
+        return;
+    }
+    if (e->button() == Qt::LeftButton && picking_) {
+        const QPointF p = toImage(e->position());
+        pickDrag_ = {p, p};
+        update();
         return;
     }
     if (e->button() == Qt::LeftButton && overlay_.overlay) {
@@ -295,7 +342,7 @@ void ViewerCanvas::mousePressEvent(QMouseEvent* e) {
 }
 
 void ViewerCanvas::mouseDoubleClickEvent(QMouseEvent* e) {
-    if (e->button() == Qt::LeftButton && tool_ && tool_->doubleClick(toImage(e->position()), kHitPixels / zoom_))
+    if (e->button() == Qt::LeftButton && !picking_ && tool_ && tool_->doubleClick(toImage(e->position()), kHitPixels / zoom_))
         return;
     mousePressEvent(e);
 }
@@ -311,7 +358,16 @@ bool ViewerCanvas::event(QEvent* e) {
 }
 
 void ViewerCanvas::mouseMoveEvent(QMouseEvent* e) {
-    if (overlay_.overlay && !panning_) {
+    if (pickDrag_) {
+        pickDrag_->second = toImage(e->position());
+        readout_.clear();
+        if (result_.working)
+            if (const auto c = averageColor(*result_.working, pickBox(pickDrag_->first, pickDrag_->second)))
+                readout_ = QString("average  R %1  G %2  B %3").arg((*c)[0], 0, 'f', 4).arg((*c)[1], 0, 'f', 4).arg((*c)[2], 0, 'f', 4);
+        update();
+        return;
+    }
+    if (overlay_.overlay && !panning_ && !picking_) {
         const QPointF p = toImage(e->position());
         const bool used = overlay_.overlay->penMotion(overlayView(), p.x(), p.y(), overlay_.edit);
         if (used || overlay_.overlay->takeRedrawRequest()) update();
@@ -344,6 +400,14 @@ void ViewerCanvas::mouseMoveEvent(QMouseEvent* e) {
 
 void ViewerCanvas::mouseReleaseEvent(QMouseEvent* e) {
     panning_ = false;
+    if (pickDrag_) {
+        const auto [a, b] = *pickDrag_;
+        pickDrag_.reset();
+        update();
+        if (result_.working)
+            if (const auto c = averageColor(*result_.working, pickBox(a, b))) emit colorPicked(*c);
+        return;
+    }
     if (overlayDragging_) {
         overlayDragging_ = false;
         const QPointF p = toImage(e->position());
@@ -359,6 +423,10 @@ void ViewerCanvas::mouseReleaseEvent(QMouseEvent* e) {
 }
 
 void ViewerCanvas::keyPressEvent(QKeyEvent* e) {
+    if (picking_ && e->key() == Qt::Key_Escape) {
+        emit pickStopped();
+        return;
+    }
     if (overlay_.overlay) {
         const bool used = overlay_.overlay->keyDown(overlayView(), ofxKey(e->key()), e->text().toStdString(), overlay_.edit);
         if (overlay_.done) overlay_.done();
@@ -431,6 +499,29 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
         if (overlay_ && n == &overlay_->node()) canvas_->update();
     });
     connect(&doc_, &Document::frameChanged, canvas_, qOverload<>(&QWidget::update));
+
+    // Picking a color into the selected node's parameter. The picked
+    // R, G and B go in; the parameter keeps its alpha.
+    connect(&doc_, &Document::colorPickChanged, this, [this] { canvas_->setPicking(!doc_.colorPick().empty()); });
+    connect(canvas_, &ViewerCanvas::pickStopped, this, [this] { doc_.setColorPick({}); });
+    connect(canvas_, &ViewerCanvas::colorPicked, this, [this](puke::Color c) {
+        puke::Node* node = doc_.selected();
+        const std::string key = doc_.colorPick();
+        if (!node || key.empty()) return;
+        c[3] = 1;
+        if (const auto v = node->valueAt(key, doc_.frame())) {
+            if (const auto* old = std::get_if<puke::Color>(&*v)) c[3] = (*old)[3];
+            else if (const auto* d = std::get_if<double>(&*v)) c[3] = *d;
+        } else {
+            for (const auto& spec : node->paramSpecs())
+                if (spec.name == key)
+                    if (const auto* def = std::get_if<puke::Color>(&spec.defaultValue)) c[3] = (*def)[3];
+        }
+        // Its own undo step, not merged with an edit (or a pick) before it.
+        doc_.beginEdit(QString("Pick %1 %2").arg(QString::fromStdString(node->name()), QString::fromStdString(key)));
+        doc_.setParam(*node, key, c);
+        doc_.endEdit();
+    });
     layout->addWidget(canvas_, 1);
 
     try {

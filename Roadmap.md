@@ -158,11 +158,11 @@ screen plate.
   premultiplied, unpremultiplied or matte output. Despill: green or
   blue limited to the average or max of the other two, with the spill
   removed available as a matte. A key that took 9 nodes takes 2.
-- **Picking a color from the viewer** into a Color parameter (the
-  Keyer's screen_color, a Grade's whitepoint): a pick button by the
-  parameter, then click or drag a box in the viewer for its average.
-  Until then the screen color is typed in (or read off the viewer's
-  pixel readout).
+- Done: **picking a color from the viewer** into a Color parameter (the
+  Keyer's screen_color, a Grade's whitepoint): the Pick button by the
+  parameter, then click a pixel or drag a box for its average. Picks the
+  working-space values (before the display transform and exposure); the
+  parameter keeps its alpha. Each pick is an undo step.
 - Done: **Read's "auto" colorspace**. Float files go by their EXR
   chromaticities (linear Rec.709, ACEScg or ACES2065-1); without them, the
   project's float color space (Project Settings, `float_colorspace`),

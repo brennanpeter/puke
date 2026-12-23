@@ -337,6 +337,25 @@ void PropertiesPanel::rebuild() {
                     swatch = new QLabel;
                     swatch->setFixedSize(16, 16);
                     h->addWidget(swatch);
+                    // Picking from the viewer (see Document::colorPick).
+                    auto* pick = new QToolButton;
+                    pick->setObjectName(QString::fromStdString("pick_" + key));
+                    pick->setText("Pick");
+                    pick->setCheckable(true);
+                    pick->setAutoRaise(true);
+                    pick->setToolTip("Pick from the viewer: click a pixel, or drag a box for its average. "
+                                     "View the plate rather than this node. Escape or click again to stop.");
+                    connect(pick, &QToolButton::toggled, this, [this, key](bool on) {
+                        if (on) doc_.setColorPick(key);
+                        else if (doc_.colorPick() == key) doc_.setColorPick({});
+                    });
+                    auto showPicking = [this, pick, key] {
+                        QSignalBlocker b(pick);
+                        pick->setChecked(doc_.colorPick() == key);
+                    };
+                    showPicking();
+                    connect(&doc_, &Document::colorPickChanged, pick, showPicking);
+                    h->addWidget(pick);
                 }
                 const bool isColor = spec.kind == Kind::Color;
                 for (auto* box : boxes)

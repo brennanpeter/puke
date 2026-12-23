@@ -1107,6 +1107,83 @@ int main(int argc, char** argv) {
             CHECK(waitFor([&] { return !viewer.busy() && canvas->result().scale == 1.0; }));
         }
 
+        // --- Picking a color from the viewer into a Color parameter.
+        {
+            QUndoStack& undo = doc.undoStack();
+            puke::Node& read1 = *doc.graph().find("Read1");
+            puke::Node& keyer = doc.createNode("Keyer", {1600, 0}, &read1);
+            doc.setParam(keyer, "screen_color", puke::Color{0, 1, 0, 0.5});
+            doc.setSelected(&keyer);
+            doc.setViewed(&read1);  // the plate, not the key
+            CHECK(waitForRender(viewer));
+            ViewerCanvas* canvas = viewer.canvas();
+            canvas->oneToOne();
+            canvas->centerOn({80, 45});
+            CHECK(waitFor([&] { return !viewer.busy(); }));
+            auto mouse = [&](QEvent::Type t, QPointF image, Qt::MouseButtons held) {
+                const QPointF at = canvas->toWidget(image);
+                QMouseEvent e(t, at, canvas->mapToGlobal(at), Qt::LeftButton, held, Qt::NoModifier);
+                QApplication::sendEvent(canvas, &e);
+            };
+            auto color = [&] { return std::get<puke::Color>(keyer.params().at("screen_color")); };
+
+            auto* pick = find<QToolButton>(w.properties(), "pick_screen_color");
+            CHECK(pick && !pick->isChecked() && !canvas->picking());
+            if (pick) pick->click();
+            CHECK(doc.colorPick() == "screen_color" && canvas->picking() && pick && pick->isChecked());
+
+            // A click: that pixel's R, G and B; the parameter keeps its alpha.
+            const int steps = undo.index();
+            mouse(QEvent::MouseButtonPress, {10.5, 20.5}, Qt::LeftButton);
+            mouse(QEvent::MouseButtonRelease, {10.5, 20.5}, Qt::NoButton);
+            CHECK(undo.index() == steps + 1 && undo.undoText() == "Pick Keyer1 screen_color");
+            CHECK(std::fabs(color()[0] - plate(10, 20, 0)) < 1e-6 && std::fabs(color()[2] - plate(10, 20, 2)) < 1e-6);
+            CHECK(color()[3] == 0.5);
+
+            // A drag: the average of the box (3x3 pixels around (11, 21)),
+            // as its own undo step; still picking afterwards.
+            mouse(QEvent::MouseButtonPress, {10.5, 20.5}, Qt::LeftButton);
+            mouse(QEvent::MouseMove, {11.5, 21.5}, Qt::LeftButton);
+            mouse(QEvent::MouseMove, {12.5, 22.5}, Qt::LeftButton);
+            mouse(QEvent::MouseButtonRelease, {12.5, 22.5}, Qt::NoButton);
+            CHECK(undo.index() == steps + 2);
+            for (int c = 0; c < 3; ++c) CHECK(std::fabs(color()[c] - plate(11, 21, c)) < 1e-6);
+            CHECK(canvas->picking());
+            undo.undo();
+            CHECK(std::fabs(color()[0] - plate(10, 20, 0)) < 1e-6);
+
+            // Outside the picture: nothing.
+            mouse(QEvent::MouseButtonPress, {-50, -50}, Qt::LeftButton);
+            mouse(QEvent::MouseButtonRelease, {-50, -50}, Qt::NoButton);
+            CHECK(undo.index() == steps + 1);
+
+            // Escape in the viewer stops, and so does selecting another node
+            // or clicking the button again.
+            QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &esc);
+            CHECK(doc.colorPick().empty() && !canvas->picking() && pick && !pick->isChecked());
+            if (pick) pick->click();
+            CHECK(canvas->picking());
+            if (pick) pick->click();
+            CHECK(!canvas->picking());
+            if (pick) pick->click();
+            doc.setSelected(&read1);
+            CHECK(doc.colorPick().empty() && !canvas->picking());
+            mouse(QEvent::MouseButtonPress, {30.5, 30.5}, Qt::LeftButton);
+            mouse(QEvent::MouseButtonRelease, {30.5, 30.5}, Qt::NoButton);
+            CHECK(undo.index() == steps + 1);
+
+            // The average itself: clipped to the image, nothing without RGB.
+            puke::Image img(puke::Box{0, 0, 2, 1}, {"R", "G", "B"});
+            img.pixel(0, 0)[0] = 1;
+            img.pixel(1, 0)[0] = 3;
+            const auto avg = averageColor(img, puke::Box{-5, -5, 5, 5});
+            CHECK(avg && (*avg)[0] == 2 && (*avg)[3] == 1);
+            CHECK(!averageColor(img, puke::Box{5, 5, 6, 6}));
+            CHECK(!averageColor(puke::Image(puke::Box{0, 0, 1, 1}, {"A"}), puke::Box{0, 0, 1, 1}));
+            doc.removeNode(keyer);
+        }
+
         // --- An OFX overlay: the selected node's plugin takes the mouse first.
         {
             QUndoStack& undo = doc.undoStack();
