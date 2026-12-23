@@ -784,6 +784,88 @@ static void testEditingWhileRendering() {
     CHECK(bad == 0 && rendered > 0);
 }
 
+// A Constant that cancels the render it's in while computing its n-th
+// tile, like a user pressing Cancel part way through.
+class CancellingNode : public ConstantNode {
+public:
+    CancellingNode(std::string name, std::atomic<bool>& flag, int at)
+        : ConstantNode(std::move(name), 0.5f, Box{0, 0, 64, 32}), flag_(flag), at_(at) {}
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const override {
+        if (++calls_ == at_) flag_ = true;
+        return ConstantNode::compute(ctx, region, inputs);
+    }
+
+private:
+    std::atomic<bool>& flag_;
+    const int at_;
+    mutable std::atomic<int> calls_{0};
+};
+
+static void testCancel() {
+    // Cancelled before it starts: nothing computes.
+    {
+        CacheGraph cg;
+        std::atomic<bool> cancel{true};
+        RenderContext ctx;
+        ctx.cancel = &cancel;
+        CHECK_THROWS(Engine().render(cg.blur, ctx, kFormat), "render cancelled");
+        CHECK(cg.c1.computeCalls == 0 && cg.blur.computeCalls == 0);
+    }
+    // Cancelled during the third of 8 tiles (one thread, so in order): that
+    // tile finishes, the rest and everything downstream don't start.
+    {
+        Graph g;
+        std::atomic<bool> cancel{false};
+        auto& src = g.create<CancellingNode>("Cancels", cancel, 3);
+        auto& blur = g.create<BlurXNode>("Blur1", 2);
+        g.connect(src, blur, 0);
+        RenderContext ctx;
+        ctx.cancel = &cancel;
+        Engine e(EngineOptions{.threads = 1, .tileSize = 16, .cacheBytes = 64 << 20});
+        bool cancelled = false;
+        try {
+            e.render(blur, ctx, kFormat);
+        } catch (const Cancelled&) {
+            cancelled = true;
+        }
+        CHECK(cancelled && src.computeCalls == 3 && blur.computeCalls == 0);
+        // The tiles finished before the cancel are kept, and are right: the
+        // render again computes only the rest.
+        cancel = false;
+        src.resetProbe();
+        const Image after = e.render(blur, ctx, kFormat);
+        CHECK(src.computeCalls == 5);
+        Graph fg;
+        auto& fsrc = fg.create<ConstantNode>("Cancels", 0.5f, Box{0, 0, 64, 32});
+        auto& fblur = fg.create<BlurXNode>("Blur1", 2);
+        fg.connect(fsrc, fblur, 0);
+        CHECK(samePixels(after, Engine().render(fblur, {}, kFormat)));
+    }
+    // Many threads: tiles already running finish, the rest are skipped.
+    {
+        Graph g;
+        std::atomic<bool> cancel{false};
+        auto& src = g.create<CancellingNode>("Cancels", cancel, 2);
+        RenderContext ctx;
+        ctx.cancel = &cancel;
+        Engine e(EngineOptions{.threads = 4, .tileSize = 4});  // 128 tiles
+        CHECK_THROWS(e.render(src, ctx, kFormat), "render cancelled");
+        CHECK(src.computeCalls < 128);
+    }
+    // The flag isn't part of what's rendered: a render with one (unset)
+    // and one without share their cached tiles.
+    {
+        CacheGraph cg;
+        std::atomic<bool> cancel{false};
+        RenderContext ctx;
+        ctx.cancel = &cancel;
+        Engine e(EngineOptions{.threads = 4, .tileSize = 16, .cacheBytes = 64 << 20});
+        const Image with = e.render(cg.blur, ctx, kFormat);
+        const Image without = e.render(cg.blur, {}, kFormat);
+        CHECK(samePixels(with, without) && e.lastStats().tilesComputed == 0);
+    }
+}
+
 int main() {
     try {
         testRegionOfInterest();
@@ -810,6 +892,7 @@ int main() {
         testCacheLimits();
         testSnapshotsAreFrozen();
         testEditingWhileRendering();
+        testCancel();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         ++test::failures;

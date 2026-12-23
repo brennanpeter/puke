@@ -225,6 +225,7 @@ Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const B
     std::vector<Image> images(n);
     std::vector<const Image*> ins;
     for (int i = 0; i < n; ++i) {
+        if (ctx.cancelled()) throw Cancelled();
         const Entry& e = entries[i];
         const Node* node = e.node;
         const Box& nodeRegion = regions[i];
@@ -237,6 +238,7 @@ Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const B
 
             // Runs compute() for one tile and checks it kept to the contract.
             auto computeTile = [&](const Box& tile) {
+                if (ctx.cancelled()) throw Cancelled();  // the pool skips the tiles left
                 Image img = inNode(e, "render", [&] { return node->compute(ctx, tile, ins); }, inputInfos[i]);
                 if (img.region() != tile || img.channels() != infos[i].channels)
                     throw Error(node->name() + ": " + node->typeName() +

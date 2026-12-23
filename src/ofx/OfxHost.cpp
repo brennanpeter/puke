@@ -399,7 +399,12 @@ OfxStatus clipGetRegionOfDefinition(OfxImageClipHandle clip, OfxTime time, OfxRe
     return OfxNode::clipRegionOfDefinition(*reinterpret_cast<Clip*>(clip), time, bounds);
 }
 
-int abortRender(OfxImageEffectHandle) { return 0; }
+// Whether the render running on this thread has been cancelled, so a plugin
+// that checks can stop early (puke then throws its result away).
+int abortRender(OfxImageEffectHandle) {
+    const CallContext* c = currentContext();
+    return c && c->cancel && c->cancel->load(std::memory_order_relaxed) ? 1 : 0;
+}
 
 struct ImageMemory {
     void* data;

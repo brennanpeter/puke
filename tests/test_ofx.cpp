@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -51,7 +52,7 @@ static void testDiscovery() {
     std::vector<std::string> ids;
     for (const auto& p : plugins) ids.push_back(p.identifier);
     for (const char* id : {"org.puke.test.ByteOnly", "org.puke.test.Coords", "org.puke.test.Gain", "org.puke.test.Generator",
-                           "org.puke.test.MaskMultiply", "org.puke.test.Point", "org.puke.test.Shift",
+                           "org.puke.test.MaskMultiply", "org.puke.test.Point", "org.puke.test.Shift", "org.puke.test.Stall",
                            "org.puke.test.Transition"})
         CHECK(std::find(ids.begin(), ids.end(), id) != ids.end());
     CHECK(std::is_sorted(ids.begin(), ids.end()));
@@ -455,6 +456,36 @@ static void testParamInteract() {
     CHECK(interact->penDown(view, 30, 15));
 }
 
+// Cancelling: a plugin busy in its render sees abort() turn true, and
+// whatever it returns then, the render ends as cancelled, not failed.
+static void testCancel() {
+    Graph g;
+    auto& src = source(g);
+    Node& stall = ofxNode(g, "org.puke.test.Stall", "Stall1");
+    g.connect(src, stall, 0);
+    CHECK(samePixels(Engine().render(stall, {}, kData), Engine().render(src, {}, kData)));  // frame 1: passes through
+
+    std::atomic<bool> cancel{false};
+    RenderContext ctx{2, Format{40, 32}};
+    ctx.cancel = &cancel;
+    const auto start = std::chrono::steady_clock::now();
+    std::thread stopper([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the plugin is waiting by now
+        cancel = true;
+    });
+    bool cancelled = false;
+    try {
+        Engine(EngineOptions{.threads = 2}).render(stall, ctx, kData);
+    } catch (const Cancelled&) {
+        cancelled = true;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "not a cancel: %s\n", e.what());
+    }
+    stopper.join();
+    const auto took = std::chrono::steady_clock::now() - start;
+    CHECK(cancelled && took < std::chrono::seconds(5));  // well before the plugin would give up
+}
+
 static void testCacheAndProjects() {
     Graph g;
     auto& src = source(g);
@@ -504,6 +535,7 @@ int main() {
         testRenderScale();
         testOverlay();
         testParamInteract();
+        testCancel();
         testCacheAndProjects();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());

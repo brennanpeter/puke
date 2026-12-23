@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -33,9 +34,15 @@ struct RenderContext {
     // read (a Transform's translate, a Blur's size) by it. Like OFX's render
     // scale. In (0, 1].
     double scale = 1.0;
+    // Set to true (from any thread) to stop the render early: the engine
+    // checks before each node and tile, and throws Cancelled. Nodes that
+    // take long over one tile can check cancelled() as they go. Not part of
+    // what's rendered: two contexts differing only here give the same image.
+    const std::atomic<bool>* cancel = nullptr;
 
     // The format's box at this scale.
     Box frameBox() const { return format.box().scaled(scale); }
+    bool cancelled() const { return cancel && cancel->load(std::memory_order_relaxed); }
 };
 
 // Describes one parameter of a node type, for user interfaces (a properties

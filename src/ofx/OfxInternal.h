@@ -4,6 +4,7 @@
 // loading) and OfxNode.cpp (running a plugin inside the engine). Nothing
 // here is public API; see include/puke/ofx/OfxHost.h for that.
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
@@ -178,6 +179,7 @@ struct CallContext {
     ImageInfo outputInfo;
 
     // During render only.
+    const std::atomic<bool>* cancel = nullptr;  // the render's (RenderContext::cancel); abort() reads it
     std::vector<const Image*> inputs;
     Box renderWindow;            // puke coordinates
     std::vector<float>* output = nullptr;  // RGBA, OFX row order, covering renderWindow

@@ -299,6 +299,7 @@ Image OfxNode::compute(const RenderContext& ctx, const Box& region, std::span<co
 
     CallContext call;
     fillContext(call, fi, ctx.frame);
+    call.cancel = ctx.cancel;
     call.inputs.assign(inputs.begin(), inputs.end());
     call.renderWindow = region;
     call.output = &pixels;
@@ -332,9 +333,11 @@ Image OfxNode::compute(const RenderContext& ctx, const Box& region, std::span<co
             plugin_.call(kOfxImageEffectActionEndSequenceRender, handle, &seq, nullptr, who());
         } catch (...) {
         }
+        if (ctx.cancelled()) throw Cancelled();  // the plugin stopped because abort() said so
         throw;
     }
     plugin_.call(kOfxImageEffectActionEndSequenceRender, handle, &seq, nullptr, who());
+    if (ctx.cancelled()) throw Cancelled();  // it may have stopped early: the pixels are incomplete
 
     // OFX rows run bottom-up: the first row is puke's last.
     Image out(region, kRGBA);
