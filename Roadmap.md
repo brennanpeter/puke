@@ -134,9 +134,6 @@ In planned order. Items further down are less settled.
 ### 1. GUI, fourth milestone
 - **OFX 1.5 Draw suite**: overlays drawn without OpenGL, for plugins that
   use it (needs the OFX 1.5 headers).
-- Smaller: cancelling a render mid-frame (now it stops between files;
-  the viewer's caching ahead also finishes the frame it's on before an
-  edit's render starts).
 - Done: the viewer caches the range's frames ahead in the background,
   and an edit drops only the cached frames it changes (each is kept with
   the engine's render key, `Engine::renderKey`).
@@ -145,6 +142,11 @@ In planned order. Items further down are less settled.
   one. Drawn offscreen with OpenGL at the plugin's preferred size; pen,
   key and focus events; values it sets are undoable edits, a drag's one
   step.
+- Done: **cancelling mid-frame**. `RenderContext::cancel` stops a render
+  before its next node or tile (`puke::Cancelled`), and backs OFX's
+  `abort()` so plugins can stop sooner. The render dialog's Cancel stops
+  the frame it's on and writes nothing for it; a screen render cancels
+  the viewer's caching ahead instead of waiting behind it.
 
 ### 2. Keying and color
 Found by testing the MCP server on Tears of Steel shot 08_4a, a green
@@ -222,6 +224,10 @@ Smaller items already marked in the code:
 - **Project files**: relative paths in Read and Write resolve against the
   working directory, not the project file's folder, so a project should be
   rendered from the folder its paths assume (`Project.h`).
+- **Cancelling**: takes about one tile's work, as only the engine and
+  OFX plugins (through `abort()`) check; built-in nodes don't check within
+  a tile. `puke_render` and Python renders can't be cancelled yet (Ctrl+C
+  just stops the process), nor a file being written.
 - **Tile cache**: caches every node's tiles; may need a policy such as
   caching only expensive nodes or the viewer's output. Partial edge tiles
   are recomputed when the requested region shifts.

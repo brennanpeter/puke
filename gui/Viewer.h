@@ -3,6 +3,7 @@
 #include <QImage>
 #include <QWidget>
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -68,13 +69,16 @@ struct ViewResult {
     QString error;
     double milliseconds = 0;
     bool background = false;
+    bool cancelled = false;  // stopped part way (see RenderWorker): nothing to show or cache
     std::uint64_t key = 0;
 };
 
 // Renders on its own thread with its own Engine (tile cache on), so the GUI
 // never waits. It holds at most one request for the screen and one for the
 // background; a newer one of either kind replaces an older one not started
-// yet, and the screen's always goes first. Results arrive, in order, on the
+// yet, and the screen's always goes first. A request for the screen also
+// cancels a background render that's running, so an edit never waits for
+// caching ahead to finish its frame. Results arrive, in order, on the
 // worker thread via `deliver`.
 class RenderWorker {
 public:
@@ -90,6 +94,8 @@ private:
     std::condition_variable wake_;
     std::optional<ViewRequest> pending_, pendingBackground_;
     bool stopping_ = false;
+    bool runningBackground_ = false;  // what's rendering now (under mutex_)
+    std::atomic<bool> cancel_{false};  // stops the render running now
     std::thread thread_;
 };
 

@@ -26,9 +26,10 @@ namespace pukegui {
 // What gets written is the graph as it was when the job was made (each Write
 // is snapshotted then), so editing can carry on during the render.
 //
-// cancel() stops before the next file; the one being written finishes (it's
-// written to a .partial name first, so nothing half-written is left either
-// way). Destroying a running job cancels it and waits.
+// cancel() stops the frame being rendered (within about a tile's work) and
+// writes nothing for it; a file already being written finishes (it's written
+// to a .partial name first, so nothing half-written is left either way).
+// Destroying a running job cancels it and waits.
 class RenderJob : public QObject {
     Q_OBJECT
 public:

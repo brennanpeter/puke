@@ -71,6 +71,11 @@ std::vector<Box> tilesOf(const Box& region, int tileSize);
 // Editing during renders: render() works from a Snapshot of the graph (see
 // Snapshot.h), taken on the editing thread.
 //
+// Cancelling: setting the flag RenderContext::cancel points at makes
+// render() throw Cancelled before the next node or tile starts. Tiles
+// already running finish first (or stop sooner if their node checks the
+// flag), so a cancel takes about one tile's work.
+//
 // Planned next steps:
 //   - run independent branches of the graph at the same time
 class Engine {

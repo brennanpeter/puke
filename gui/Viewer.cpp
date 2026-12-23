@@ -56,6 +56,7 @@ RenderWorker::~RenderWorker() {
     {
         std::lock_guard lock(mutex_);
         stopping_ = true;
+        cancel_ = true;  // don't wait for the frame being rendered
     }
     wake_.notify_all();
     thread_.join();
@@ -64,6 +65,7 @@ RenderWorker::~RenderWorker() {
 void RenderWorker::request(ViewRequest r) {
     {
         std::lock_guard lock(mutex_);
+        if (!r.background && runningBackground_) cancel_ = true;  // the screen comes first
         (r.background ? pendingBackground_ : pending_) = std::move(r);  // replaces one not started yet
     }
     wake_.notify_one();
@@ -80,6 +82,8 @@ void RenderWorker::run() {
             auto& next = pending_ ? pending_ : pendingBackground_;  // the screen first
             req = std::move(*next);
             next.reset();
+            runningBackground_ = req.background;
+            cancel_ = false;
         }
         ViewResult res;
         res.serial = req.serial;
@@ -89,7 +93,8 @@ void RenderWorker::run() {
         QElapsedTimer timer;
         timer.start();
         try {
-            const puke::RenderContext ctx{req.frame, req.format, req.scale};
+            puke::RenderContext ctx{req.frame, req.format, req.scale};
+            ctx.cancel = &cancel_;
             res.scale = req.scale;
             const puke::ImageInfo info = engine.info(*req.snapshot, ctx);
             res.displayWindow = info.displayWindow;
@@ -111,10 +116,16 @@ void RenderWorker::run() {
             auto working = std::make_shared<puke::Image>(engine.render(*req.snapshot, ctx, region));
             res.image = toDisplay(*working, req);
             res.working = std::move(working);
+        } catch (const puke::Cancelled&) {
+            res.cancelled = true;
         } catch (const std::exception& e) {
             res.error = QString::fromStdString(e.what());
         }
         res.milliseconds = timer.nsecsElapsed() / 1e6;
+        {
+            std::lock_guard lock(mutex_);
+            runningBackground_ = false;
+        }
         deliver_(std::move(res));
     }
 }
@@ -699,6 +710,10 @@ void Viewer::takeReady() {
 void Viewer::deliver(ViewResult r) {
     if (r.background) {
         backgroundFrame_.reset();
+        if (r.cancelled) {  // put aside for the screen: try it again later
+            if (cacheAhead_ && !aheadTimer_->isActive()) aheadTimer_->start(150);
+            return;
+        }
         const int frame = static_cast<int>(r.frame);
         if (r.key != keyFor(frame)) return;  // edited meanwhile: the timer will try again
         if (!r.error.isEmpty()) failed_[frame] = r.key;
@@ -706,7 +721,7 @@ void Viewer::deliver(ViewResult r) {
         if (cacheAhead_ && !aheadTimer_->isActive()) aheadTimer_->start(0);
         return;
     }
-    if (r.serial != serial_) return;  // something newer is on its way
+    if (r.serial != serial_ || r.cancelled) return;  // something newer is on its way
     shown_ = serial_;
     const bool ok = r.error.isEmpty();
     if (ok) {

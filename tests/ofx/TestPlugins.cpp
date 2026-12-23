@@ -15,6 +15,10 @@
 //   org.puke.test.Point         Filter, passes its input through. An overlay
 //                               (a point dragged in the viewer) and a
 //                               parameter interact (a "level" bar).
+//   org.puke.test.Stall         Filter, passes its input through. From frame 2
+//                               on, its render waits until the host's abort()
+//                               says stop (giving up after 10 seconds), then
+//                               fails: a slow plugin, for testing cancelling.
 //   org.puke.test.Generator     General with no inputs: puke should refuse it.
 //   org.puke.test.ByteOnly      8-bit only: puke should refuse it.
 
@@ -603,6 +607,46 @@ OfxStatus pointMain(const char* action, const void* handle, OfxPropertySetHandle
     return kOfxStatReplyDefault;
 }
 
+// ================================================================ Stall
+
+OfxStatus stallMain(const char* action, const void* handle, OfxPropertySetHandle in, OfxPropertySetHandle) {
+    auto e = static_cast<OfxImageEffectHandle>(const_cast<void*>(handle));
+    if (!std::strcmp(action, kOfxActionDescribe)) {
+        describeCommon(e, "Test Stall", kOfxImageEffectContextFilter, kOfxBitDepthFloat,
+                       kOfxImageEffectRenderFullySafe, 1);
+        return kOfxStatOK;
+    }
+    if (!std::strcmp(action, kOfxImageEffectActionDescribeInContext)) {
+        defineClip(e, kOfxImageEffectOutputClipName, kOfxImageComponentRGBA);
+        defineClip(e, kOfxImageEffectSimpleSourceClipName, kOfxImageComponentRGBA);
+        return kOfxStatOK;
+    }
+    if (!std::strcmp(action, kOfxImageEffectActionRender)) {
+        OfxTime t;
+        OfxRectI w;
+        renderArgs(in, t, w);
+        if (t >= 2) {
+            const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (!gEffect->abort(e)) {
+                if (std::chrono::steady_clock::now() > giveUp) return fail(e, "never told to stop");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return fail(e, "stopped: the host aborted the render");
+        }
+        Img src, dst;
+        if (!dst.fetch(e, kOfxImageEffectOutputClipName, t) || !src.fetch(e, kOfxImageEffectSimpleSourceClipName, t))
+            return fail(e, "missing image");
+        for (int y = w.y1; y < w.y2; ++y)
+            for (int x = w.x1; x < w.x2; ++x) {
+                float* d = dst.at(x, y);
+                if (src.inside(x, y)) std::memcpy(d, src.at(x, y), 4 * sizeof(float));
+                else std::memset(d, 0, 4 * sizeof(float));
+            }
+        return kOfxStatOK;
+    }
+    return kOfxStatReplyDefault;
+}
+
 // ================================================================ ones puke should refuse
 
 OfxStatus transitionMain(const char* action, const void* handle, OfxPropertySetHandle, OfxPropertySetHandle) {
@@ -634,6 +678,7 @@ OfxPlugin plugins[] = {
     {kOfxImageEffectPluginApi, 1, "org.puke.test.ByteOnly", 1, 0, setHost, byteOnlyMain},
     {kOfxImageEffectPluginApi, 1, "org.puke.test.Transition", 1, 0, setHost, transitionMain},
     {kOfxImageEffectPluginApi, 1, "org.puke.test.Point", 1, 0, setHost, pointMain},
+    {kOfxImageEffectPluginApi, 1, "org.puke.test.Stall", 1, 0, setHost, stallMain},
 };
 
 }  // namespace

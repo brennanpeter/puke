@@ -12,6 +12,12 @@ struct Error : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// Thrown when a render is cancelled (RenderContext::cancel) before it
+// finished. Not a failure: whoever cancelled it expects it.
+struct Cancelled : Error {
+    Cancelled() : Error("render cancelled") {}
+};
+
 using Vec2 = std::array<double, 2>;   // x, y
 using Color = std::array<double, 4>;  // r, g, b, a
 

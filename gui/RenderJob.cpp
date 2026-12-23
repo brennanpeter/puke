@@ -39,8 +39,13 @@ void RenderJob::run() {
             Event e;
             const QString prefix = QString("frame %1 %2").arg(f).arg(QString::fromStdString(t.name));
             try {
-                const std::string path = t.write->execute(engine, *t.snapshot, {static_cast<double>(f), format_});
+                puke::RenderContext ctx{static_cast<double>(f), format_};
+                ctx.cancel = &cancel_;
+                const std::string path = t.write->execute(engine, *t.snapshot, ctx);
                 e.message = prefix + " -> " + QString::fromStdString(path);
+            } catch (const puke::Cancelled&) {
+                post({done, {}, false, true, true});
+                return;
             } catch (const std::exception& ex) {
                 e.message = prefix + " failed: " + QString::fromStdString(ex.what());
                 e.failed = true;

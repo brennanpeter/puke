@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTimer>
 #include <QToolButton>
 #include <QUndoStack>
 
@@ -616,6 +617,26 @@ int main(int argc, char** argv) {
             CHECK(written >= 1 && written < 2000);
             CHECK(find<QLabel>(rd, "renderStatus")->text().startsWith("Cancelled after"));
 
+            // Cancelling also stops the frame being rendered: a slow plugin
+            // (Stall, which waits from frame 2 on) stops when told, well
+            // before it would give up, and nothing is written for the frame.
+            {
+                puke::Node& stall = doc.createNode("ofx:org.puke.test.Stall", {400, 120}, &g2);
+                doc.connectNodes(stall, write, 0);
+                doc.setParam(write, "file", (dir / "stalled/s.####.exr").string());
+                rd.reset();
+                find<QSpinBox>(rd, "renderFirst")->setValue(2);
+                find<QSpinBox>(rd, "renderLast")->setValue(3);
+                QElapsedTimer took;
+                took.start();
+                QTimer::singleShot(200, &rd, [&] { rd.cancelRender(); });
+                CHECK(renderAndWait());
+                CHECK(lastCancelled && lastFailures == 0 && took.elapsed() < 5000);  // the plugin waits 10 s
+                CHECK(!fs::exists(dir / "stalled") || fs::is_empty(dir / "stalled"));
+                doc.connectNodes(g2, write, 0);
+                doc.removeNode(stall);
+            }
+
             // Nothing to render: said in the log, nothing starts.
             for (int i = 0; i < writes->count(); ++i) writes->item(i)->setCheckState(Qt::Unchecked);
             rd.startRender();
@@ -1118,6 +1139,39 @@ int main(int argc, char** argv) {
             doc.removeNode(point);
             QApplication::processEvents();
             CHECK(!find<ParamInteractWidget>(w.properties(), "interact_level"));
+        }
+
+        // --- Caching ahead gives way to the screen: a background frame stuck
+        // in a slow plugin (Stall, from frame 2 on) is cancelled when an edit
+        // needs the viewer, rather than making it wait for the frame.
+        {
+            const puke::ProjectSettings saved = doc.settings();
+            puke::ProjectSettings range = saved;
+            range.firstFrame = 1;
+            range.lastFrame = 3;
+            doc.setSettings(range);
+            doc.setFrame(1);
+            puke::Node& source = doc.createNode("Constant", {1700, 0});
+            puke::Node& stall = doc.createNode("ofx:org.puke.test.Stall", {1700, 80}, &source);
+            puke::Node& grade = doc.createNode("Grade", {1700, 160}, &stall);
+            doc.setViewed(&grade);
+            CHECK(waitFor([&] { return !viewer.busy(); }));
+            viewer.setCacheAhead(true);
+            CHECK(waitFor([&] { return viewer.cachingAhead(); }));
+            runEventsFor(200);
+            CHECK(viewer.cachingAhead());  // frame 2, waiting in the plugin
+            QElapsedTimer took;
+            took.start();
+            doc.setParam(grade, "multiply", 2.0);
+            CHECK(waitFor([&] { return !viewer.busy(); }, 5000) && took.elapsed() < 5000);  // not the plugin's 10 s
+            CHECK(viewer.canvas()->result().error.isEmpty());
+            viewer.setCacheAhead(false);
+            doc.setParam(grade, "multiply", 1.0);  // and lets go of any frame it was on
+            CHECK(waitFor([&] { return !viewer.busy() && !viewer.cachingAhead(); }, 5000));
+            doc.removeNode(grade);
+            doc.removeNode(stall);
+            doc.removeNode(source);
+            doc.setSettings(saved);
         }
 
         // --- An AI assistant working on the open project (AssistantServer).
