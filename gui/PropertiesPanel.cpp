@@ -22,6 +22,9 @@
 #include <limits>
 
 #include "Document.h"
+#include "OverlayRenderer.h"
+#include "ParamInteractWidget.h"
+#include "puke/ofx/Overlay.h"
 
 namespace pukegui {
 
@@ -90,6 +93,15 @@ PropertiesPanel::PropertiesPanel(Document& doc, QWidget* parent) : QScrollArea(p
     });
     connect(&doc_, &Document::frameChanged, this, &PropertiesPanel::refresh);  // animated values
     rebuild();
+}
+
+PropertiesPanel::~PropertiesPanel() {
+    delete takeWidget();  // the parameter interacts, while their renderer is still here
+}
+
+OverlayRenderer& PropertiesPanel::renderer() {
+    if (!renderer_) renderer_ = std::make_unique<OverlayRenderer>();
+    return *renderer_;
 }
 
 void PropertiesPanel::refresh() {
@@ -207,7 +219,18 @@ void PropertiesPanel::rebuild() {
         });
         std::function<void()> refreshValue;
 
-        switch (spec.kind) {
+        // A plugin's own interface for the parameter replaces the usual control.
+        std::unique_ptr<puke::ofx::ParamInteract> interact;
+        try {
+            interact = puke::ofx::ParamInteract::create(node, key);
+        } catch (const std::exception&) {
+        }
+        if (interact) {
+            auto* area = new ParamInteractWidget(doc_, renderer(), std::move(interact));
+            area->setObjectName(QString::fromStdString("interact_" + key));
+            h->addWidget(area, 1);
+            refreshValue = [area] { area->update(); };
+        } else switch (spec.kind) {
             case Kind::Bool: {
                 auto* box = new QCheckBox;
                 h->addWidget(box);

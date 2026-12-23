@@ -4,6 +4,7 @@
 #include <QSize>
 
 #include <array>
+#include <functional>
 #include <memory>
 
 #include "puke/ofx/Overlay.h"
@@ -14,10 +15,11 @@ class QOpenGLFramebufferObject;
 
 namespace pukegui {
 
-// Draws OFX overlays (which use OpenGL) offscreen, for the viewer to paint
-// over its picture. Needs an OpenGL 2.1 compatibility context; where none
-// can be made (a headless session) overlays aren't drawn, though their
-// mouse and key handling still works.
+// Draws OFX overlays and parameter interacts (which use OpenGL) offscreen,
+// for the viewer to paint over its picture and the properties panel to
+// show. Needs an OpenGL 2.1 compatibility context; where none can be made
+// (a headless session) they aren't drawn, though their mouse and key
+// handling still works.
 class OverlayRenderer {
 public:
     OverlayRenderer();
@@ -30,6 +32,8 @@ public:
     // OpenGL isn't available.
     QImage render(puke::ofx::Overlay& overlay, const puke::ofx::Overlay::View& view, QSize size,
                   const std::array<double, 4>& rect);
+    // The same for any drawing: `draw` runs with the context current.
+    QImage render(const std::function<void()>& draw, QSize size, const std::array<double, 4>& rect);
 
 private:
     bool tried_ = false;
@@ -37,5 +41,9 @@ private:
     std::unique_ptr<QOffscreenSurface> surface_;
     std::unique_ptr<QOpenGLFramebufferObject> fbo_;
 };
+
+// The OFX key for a Qt key (Qt::Key_...); Character for anything else,
+// which goes with the text typed.
+puke::ofx::Overlay::Key ofxKey(int qtKey);
 
 }  // namespace pukegui

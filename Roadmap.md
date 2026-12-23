@@ -132,9 +132,6 @@ Key decisions:
 In planned order. Items further down are less settled.
 
 ### 1. GUI, fourth milestone
-- **OFX parameter interacts**: plugins' custom widgets for a parameter in
-  the properties panel (the same interact suite as overlays, drawn in a
-  small OpenGL area per parameter).
 - **OFX 1.5 Draw suite**: overlays drawn without OpenGL, for plugins that
   use it (needs the OFX 1.5 headers).
 - Smaller: cancelling a render mid-frame (now it stops between files;
@@ -143,6 +140,11 @@ In planned order. Items further down are less settled.
 - Done: the viewer caches the range's frames ahead in the background,
   and an edit drops only the cached frames it changes (each is kept with
   the engine's render key, `Engine::renderKey`).
+- Done: **OFX parameter interacts** (`ParamInteract`): a plugin's own
+  control for a parameter, in the properties panel instead of the usual
+  one. Drawn offscreen with OpenGL at the plugin's preferred size; pen,
+  key and focus events; values it sets are undoable edits, a drag's one
+  step.
 
 ### 2. Keying and color
 Found by testing the MCP server on Tears of Steel shot 08_4a, a green
@@ -199,8 +201,11 @@ Smaller items already marked in the code:
   ThreadSanitizer reports remain inside Qt's own event posting (Qt isn't
   built with TSan); puke's data is race-free (`gui/`).
 - **OFX**: no access to other frames than the one rendering (nor to
-  parameter values at other times), no parameter interacts, no Draw suite
-  (overlays need OpenGL), no viewport positions for pen events,
+  parameter values at other times), no Draw suite (overlays and
+  parameter interacts need OpenGL), no viewport positions for overlay pen
+  events. Parameter interacts keep their preferred size rather than
+  their aspect ratio as the panel resizes, and only show for parameters
+  with a value (not groups, pages or buttons).
   Linux bundles only. Plugins' own multithreading runs on one thread
   (puke already renders tiles on every core). Parametric parameters
   (curves) aren't hosted. Plugins are never unloaded (`src/ofx/`).

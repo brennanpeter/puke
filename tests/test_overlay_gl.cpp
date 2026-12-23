@@ -1,5 +1,6 @@
-// OFX overlays drawn with OpenGL (the test Point plugin's red cross), through
-// the GUI's OverlayRenderer. Needs an OpenGL context: ctest runs it under
+// OFX overlays and parameter interacts drawn with OpenGL (the test Point
+// plugin's red cross and green "level" bar), through the GUI's
+// OverlayRenderer. Needs an OpenGL context: ctest runs it under
 // xvfb-run where that's installed; without one it reports itself skipped.
 
 #include <QGuiApplication>
@@ -20,6 +21,11 @@ namespace {
 bool red(const QImage& img, int x, int y) {
     const QColor c = img.pixelColor(x, y);
     return c.red() > 200 && c.green() < 60 && c.alpha() > 200;
+}
+
+bool green(const QImage& img, int x, int y) {
+    const QColor c = img.pixelColor(x, y);
+    return c.green() > 200 && c.red() < 60 && c.alpha() > 200;
 }
 
 }  // namespace
@@ -61,6 +67,26 @@ int main(int argc, char** argv) {
         // (120, 40) in puke is screen (60, 70); the arms are 20 units = 10 pixels.
         CHECK(red(img, 55, 70) || red(img, 55, 69));
         CHECK(!red(img, 20, 45) && !red(img, 5, 90));
+
+        // The "level" parameter's interact, in a 100x20 area mapped as the
+        // properties panel maps it: (0, 0) bottom left, in pixels. The bar
+        // fills the level's fraction of the width, in the bottom half.
+        auto level = ofx::ParamInteract::create(point, "level");
+        CHECK(level != nullptr);
+        if (!level) return test::finish("overlay GL");
+        ofx::ParamInteract::View area;
+        area.width = 100;
+        area.height = 20;
+        auto drawLevel = [&] {
+            return renderer.render([&] { level->draw(area); }, QSize(100, 20), {0, 0, 100, 20});
+        };
+        img = drawLevel();  // the default level, 0.25
+        CHECK(img.size() == QSize(100, 20));
+        CHECK(green(img, 2, 18) && green(img, 23, 12));    // bottom rows (QImage rows run down)
+        CHECK(!green(img, 27, 15) && !green(img, 2, 5));   // past the level; the top half
+        point.setParam("level", 0.5);
+        img = drawLevel();
+        CHECK(green(img, 48, 15) && !green(img, 52, 15));
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         ++test::failures;

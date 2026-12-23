@@ -474,6 +474,11 @@ OfxStatus paramDefine(OfxParamSetHandle ps, const char* type, const char* name, 
     p->setInt(kOfxParamPropAnimates, 0, 1);
     p->setInt(kOfxParamPropEvaluateOnChange, 0, 1);
     p->setString(kOfxParamPropParent, 0, "");
+    p->setPointer(kOfxParamPropInteractV1, 0, nullptr);
+    p->setDoubles(kOfxParamPropInteractSize, {0, 0});
+    p->setDouble(kOfxParamPropInteractSizeAspect, 0, 1.0);
+    p->setDoubles(kOfxParamPropInteractMinimumSize, {10, 10});
+    p->setInts(kOfxParamPropInteractPreferedSize, {10, 10});
     if (hasValue(type)) {
         if (isStringType(type)) p->setString(kOfxParamPropDefault, 0, "");
         else if (isIntType(type)) p->setInts(kOfxParamPropDefault, std::vector<int>(dimensionOf(type), 0));
@@ -789,7 +794,7 @@ OfxHost* host() {
         p.setInt(kOfxImageEffectPropSupportsMultipleClipPARs, 0, 0);
         p.setInt(kOfxImageEffectPropSetableFrameRate, 0, 0);
         p.setInt(kOfxImageEffectPropSetableFielding, 0, 0);
-        p.setInt(kOfxParamHostPropSupportsCustomInteract, 0, 0);
+        p.setInt(kOfxParamHostPropSupportsCustomInteract, 0, 1);  // drawn by a GUI (ParamInteract)
         p.setInt(kOfxParamHostPropSupportsStringAnimation, 0, 0);
         p.setInt(kOfxParamHostPropSupportsChoiceAnimation, 0, 0);
         p.setInt(kOfxParamHostPropSupportsBooleanAnimation, 0, 0);

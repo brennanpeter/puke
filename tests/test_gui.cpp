@@ -33,6 +33,7 @@
 #include "Document.h"
 #include "MainWindow.h"
 #include "NodeGraphView.h"
+#include "ParamInteractWidget.h"
 #include <QLocalSocket>
 #include <nlohmann/json.hpp>
 #include "AssistantServer.h"
@@ -1078,7 +1079,45 @@ int main(int argc, char** argv) {
             mouse(QEvent::MouseMove, {40, 50}, Qt::LeftButton);
             mouse(QEvent::MouseButtonRelease, {40, 50}, Qt::NoButton);
             CHECK(!point.hasParam("point"));
+
+            // --- An OFX parameter interact: the plugin's "level" bar, in the
+            // properties panel instead of the usual slider.
+            doc.setSelected(&point);
+            QApplication::processEvents();
+            auto* area = find<ParamInteractWidget>(w.properties(), "interact_level");
+            CHECK(area != nullptr);
+            CHECK(!paramWidget<QDoubleSpinBox>(w, "level") && paramWidget<QDoubleSpinBox>(w, "point"));
+            if (area) {
+                CHECK(area->height() == 20 && area->width() >= 40);  // the plugin's preferred height and minimum width
+                const double wide = area->width();
+                auto press = [&](QEvent::Type t, QPointF at, Qt::MouseButtons held) {
+                    QMouseEvent e(t, at, area->mapToGlobal(at), Qt::LeftButton, held, Qt::NoModifier);
+                    QApplication::sendEvent(area, &e);
+                };
+                // The bar is the bottom half (y 10..20, y down here).
+                press(QEvent::MouseButtonPress, {wide / 4, 15}, Qt::LeftButton);
+                press(QEvent::MouseMove, {wide / 2, 15}, Qt::LeftButton);
+                press(QEvent::MouseMove, {wide * 3 / 4, 15}, Qt::LeftButton);
+                press(QEvent::MouseButtonRelease, {wide * 3 / 4, 15}, Qt::NoButton);
+                CHECK(point.hasParam("level") && std::get<double>(point.params().at("level")) == 0.75);
+                CHECK(undo.index() == steps + 1);  // the whole drag, one step
+                CHECK(undo.undoText() == "Edit Point1 level");
+                // The top half isn't the plugin's: nothing changes.
+                press(QEvent::MouseButtonPress, {wide / 4, 5}, Qt::LeftButton);
+                press(QEvent::MouseButtonRelease, {wide / 4, 5}, Qt::NoButton);
+                CHECK(undo.index() == steps + 1);
+                // A key the plugin handles: Z zeroes it.
+                QKeyEvent z(QEvent::KeyPress, Qt::Key_Z, Qt::NoModifier, "z");
+                QApplication::sendEvent(area, &z);
+                CHECK(std::get<double>(point.params().at("level")) == 0.0 && undo.index() == steps + 2);
+                undo.undo();
+                undo.undo();
+                CHECK(!point.hasParam("level"));
+            }
+            // Deleting the node while its interact is shown: the panel lets go of it.
             doc.removeNode(point);
+            QApplication::processEvents();
+            CHECK(!find<ParamInteractWidget>(w.properties(), "interact_level"));
         }
 
         // --- An AI assistant working on the open project (AssistantServer).

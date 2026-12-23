@@ -399,6 +399,62 @@ static void testOverlay() {
     CHECK(r[0] == 0 && r[1] == 4 && r[2] == 40 && r[3] == 28);
 }
 
+// Parameter interacts: the plugin's sizes, pen events in the area's pixels
+// (y down here, up for the plugin), and values it sets going to the edit
+// callback (or onto the node).
+static void testParamInteract() {
+    Graph g;
+    auto& src = source(g);
+    Node& point = ofxNode(g, "org.puke.test.Point", "Point1");
+    g.connect(src, point, 0);
+    Node& gain = ofxNode(g, "org.puke.test.Gain", "Gain1");
+    CHECK(!ofx::ParamInteract::create(gain, "gain"));   // no interact
+    CHECK(!ofx::ParamInteract::create(point, "point"));  // the overlay's parameter, but no interact of its own
+    CHECK(!ofx::ParamInteract::create(point, "nope") && !ofx::ParamInteract::create(src, "level"));
+    auto interact = ofx::ParamInteract::create(point, "level");
+    CHECK(interact != nullptr);
+    if (!interact) return;
+    CHECK(interact->param() == "level" && &interact->node() == &point);
+
+    // Preferred 100x20, minimum 40 wide (and the default 10 high), any aspect.
+    const auto size = interact->size();
+    CHECK(size.width == 100 && size.height == 20 && size.minWidth == 40 && size.minHeight == 10 && size.aspect == 0);
+
+    ofx::ParamInteract::View view;
+    view.width = 200;
+    view.height = 20;
+    view.format = Format{40, 32};
+    // The bar is the area's bottom half (OFX y below 10): puke y 10 and down.
+    CHECK(!interact->penDown(view, 50, 5));
+    std::vector<std::pair<std::string, ParamValue>> edits;
+    auto record = [&](const std::string& k, ParamValue v) { edits.emplace_back(k, std::move(v)); };
+    CHECK(interact->penDown(view, 50, 15, record));
+    CHECK(edits.size() == 1 && edits[0].first == "level" && std::get<double>(edits[0].second) == 0.25);
+    CHECK(!point.hasParam("level"));  // went to the callback, not the node
+    CHECK(interact->takeRedrawRequest() && !interact->takeRedrawRequest());
+    // Without a callback, onto the node; the plugin divides by the size it's told.
+    CHECK(interact->penMotion(view, 150, 2));
+    CHECK(std::get<double>(point.params().at("level")) == 0.75);
+    view.width = 300;
+    CHECK(interact->penMotion(view, 150, 2));
+    CHECK(std::get<double>(point.params().at("level")) == 0.5);
+    CHECK(interact->penUp(view, 150, 2));
+    CHECK(!interact->penMotion(view, 30, 15));  // not dragging any more
+
+    // Keys: Z zeroes the level; focus changes are passed on.
+    interact->gainFocus(view);
+    CHECK(!interact->keyDown(view, ofx::ParamInteract::Key::Character, "q"));
+    CHECK(interact->keyDown(view, ofx::ParamInteract::Key::Character, "z"));
+    CHECK(std::get<double>(point.params().at("level")) == 0.0);
+    interact->loseFocus(view);
+
+    // The overlay and the parameter interact live side by side.
+    auto overlay = ofx::Overlay::create(point);
+    CHECK(overlay != nullptr);
+    overlay.reset();
+    CHECK(interact->penDown(view, 30, 15));
+}
+
 static void testCacheAndProjects() {
     Graph g;
     auto& src = source(g);
@@ -447,6 +503,7 @@ int main() {
         testGenerator();
         testRenderScale();
         testOverlay();
+        testParamInteract();
         testCacheAndProjects();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
