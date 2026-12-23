@@ -15,6 +15,16 @@ struct ProjectSettings {
     int lastFrame = 1;
     double fps = 24;     // playback speed; nothing renders differently
     Format format;       // what generators produce (RenderContext::format)
+    // The color space of float files that don't say (Read's "auto"; any
+    // color space or role in the OCIO config).
+    std::string floatColorSpace = kDefaultFloatColorSpace;
+
+    // A render of `frame` in this project.
+    RenderContext context(double frame, double scale = 1.0) const {
+        RenderContext ctx{frame, format, scale};
+        ctx.floatColorSpace = floatColorSpace;
+        return ctx;
+    }
 
     bool operator==(const ProjectSettings&) const = default;
 };

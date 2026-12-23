@@ -21,6 +21,10 @@
 
 namespace puke {
 
+// Read's "auto" color space for float files that don't say what they're in:
+// linear Rec.709, as Blender, Houdini and most "linear" EXRs are.
+inline constexpr const char* kDefaultFloatColorSpace = "Linear Rec.709 (sRGB)";
+
 // Everything a render request needs besides the region.
 // Time is a double so retiming and motion blur can sample sub-frames later.
 struct RenderContext {
@@ -39,6 +43,9 @@ struct RenderContext {
     // take long over one tile can check cancelled() as they go. Not part of
     // what's rendered: two contexts differing only here give the same image.
     const std::atomic<bool>* cancel = nullptr;
+    // The color space Read's "auto" takes float files to be in when they
+    // don't say (no chromaticities). Callers fill it from Graph::settings().
+    std::string floatColorSpace = kDefaultFloatColorSpace;
 
     // The format's box at this scale.
     Box frameBox() const { return format.box().scaled(scale); }

@@ -160,7 +160,7 @@ std::string reprChannels(const puke::ChannelList& c) {
 
 // A render at `frame` of a node in `graph`, in the graph's project format.
 puke::RenderContext context(const Graph& graph, double frame, double scale = 1.0) {
-    return puke::RenderContext{frame, graph.settings().format, scale};
+    return graph.settings().context(frame, scale);
 }
 
 // What Python's Engine wraps: an engine plus a lock, because renders run
@@ -652,6 +652,15 @@ Color space names may also be OCIO roles ("scene_linear", "matte_paint").)")
                 g.setSettings(s);
             },
             "The project's (width, height): what generators such as Constant produce. Renders use it.")
+        .def_property(
+            "float_colorspace", [](const Graph& g) { return g.settings().floatColorSpace; },
+            [](Graph& g, const std::string& cs) {
+                puke::ProjectSettings s = g.settings();
+                s.floatColorSpace = cs;
+                g.setSettings(s);
+            },
+            "The color space Read's \"auto\" takes float files to be in when they don't say (no\n"
+            "chromaticities). Default \"Linear Rec.709 (sRGB)\".")
         .def(
             "create",
             [](const std::shared_ptr<Graph>& g, const std::string& type, std::optional<std::string> name,

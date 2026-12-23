@@ -14,8 +14,11 @@ namespace puke {
 //   datatype     (string, "half")    "float", "half", "uint8" or "uint16"
 //   compression  (string, optional)  passed to the writer, e.g. "zip", "piz", "dwaa" for EXR
 //   colorspace   (string, "auto")    color space (or OCIO role) to write in. "auto": float
-//                                    and half files stay in the working space; integer
-//                                    files (8-, 16-bit) get sRGB, via the "matte_paint" role.
+//                                    and half files get the project's float color space
+//                                    (RenderContext::floatColorSpace, linear Rec.709 unless
+//                                    changed), what Read's auto reads untagged float files
+//                                    as; integer files (8-, 16-bit) get sRGB, via the
+//                                    "matte_paint" role.
 //                                    Decided by what the format actually writes: PNG asked
 //                                    for "half" writes integers, so gets sRGB.
 //

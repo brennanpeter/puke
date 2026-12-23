@@ -193,7 +193,7 @@ class LocalBackend:
 
         return self._edit(go)
 
-    def set_project(self, first_frame, last_frame, fps, width, height) -> None:
+    def set_project(self, first_frame, last_frame, fps, width, height, float_colorspace) -> None:
         def go():
             g = self.graph
             first, last = g.frame_range
@@ -206,6 +206,10 @@ class LocalBackend:
                 g.fps = fps
             w, h = g.format
             g.format = (w if width is None else width, h if height is None else height)
+            if float_colorspace is not None:
+                if not puke.ColorConfig.current().has(float_colorspace):
+                    raise ValueError(f"no color space '{float_colorspace}' in the OCIO config")
+                g.float_colorspace = float_colorspace
 
         self._edit(go)
 
@@ -340,8 +344,9 @@ class GuiBackend:
     def delete_node(self, node) -> list[str]:
         return self.call("delete_node", node=node)["users"]
 
-    def set_project(self, first_frame, last_frame, fps, width, height) -> None:
-        self.call("set_project", first_frame=first_frame, last_frame=last_frame, fps=fps, width=width, height=height)
+    def set_project(self, first_frame, last_frame, fps, width, height, float_colorspace) -> None:
+        self.call("set_project", first_frame=first_frame, last_frame=last_frame, fps=fps, width=width, height=height,
+                  float_colorspace=float_colorspace)
 
     def undo(self) -> str:
         return "undone: " + self.call("undo")["undone"]
@@ -533,6 +538,7 @@ def build_server(session: Session) -> MCPServer:
             "frame_range": list(g.frame_range),
             "fps": g.fps,
             "format": list(g.format),
+            "float_colorspace": g.float_colorspace,
             "nodes": [summarize(n) for n in g.nodes],
         }
 
@@ -543,11 +549,16 @@ def build_server(session: Session) -> MCPServer:
         fps: float | None = None,
         width: int | None = None,
         height: int | None = None,
+        float_colorspace: str | None = None,
     ) -> dict[str, Any]:
-        """Changes the project's frame range, fps and format (frame size). Leave out what stays."""
-        s.backend.set_project(first_frame, last_frame, fps, width, height)
+        """Changes the project's frame range, fps, format (frame size) and float_colorspace. Leave out
+        what stays. float_colorspace is what Read's "auto" takes float files (EXRs) to be in when they
+        don't say (no chromaticities), and what Write's "auto" writes them in: "Linear Rec.709 (sRGB)"
+        (the default; Blender, Houdini and most footage) or "ACEScg" (files from an ACES pipeline)."""
+        s.backend.set_project(first_frame, last_frame, fps, width, height, float_colorspace)
         g = s.graph
-        return {"frame_range": list(g.frame_range), "fps": g.fps, "format": list(g.format)}
+        return {"frame_range": list(g.frame_range), "fps": g.fps, "format": list(g.format),
+                "float_colorspace": g.float_colorspace}
 
     @mcp.tool()
     def create_node(

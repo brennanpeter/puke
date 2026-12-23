@@ -12,6 +12,7 @@
 #include <QVBoxLayout>
 
 #include "Document.h"
+#include "puke/color/ColorConfig.h"
 
 namespace pukegui {
 
@@ -71,11 +72,28 @@ ProjectSettingsDialog::ProjectSettingsDialog(Document& doc, QWidget* parent) : Q
     fps_->setDecimals(3);
     fps_->setValue(s.fps);
 
+    // Any of the config's color spaces; a name it doesn't have (from a
+    // project made with another config) is kept as it is.
+    floatColorSpace_ = new QComboBox;
+    floatColorSpace_->setObjectName("settingsFloatColorSpace");
+    floatColorSpace_->setToolTip(
+        "What Read's \"auto\" takes float files (EXRs) to be in when they don't say. Linear Rec.709 suits "
+        "Blender, Houdini and most footage; ACEScg suits files from an ACES pipeline.");
+    try {
+        for (const auto& name : puke::ColorConfig::current()->colorSpaces())
+            floatColorSpace_->addItem(QString::fromStdString(name));
+    } catch (const puke::Error&) {
+    }
+    const QString current = QString::fromStdString(s.floatColorSpace);
+    if (floatColorSpace_->findText(current) < 0) floatColorSpace_->addItem(current);
+    floatColorSpace_->setCurrentText(current);
+
     auto* form = new QFormLayout;
     form->addRow("Format", preset_);
     form->addRow("", size);
     form->addRow("Frame range", range);
     form->addRow("Frames per second", fps_);
+    form->addRow("Float files (auto)", floatColorSpace_);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -110,6 +128,7 @@ bool ProjectSettingsDialog::apply() {
     s.firstFrame = first_->value();
     s.lastFrame = last_->value();
     s.fps = fps_->value();
+    s.floatColorSpace = floatColorSpace_->currentText().toStdString();
     try {
         doc_.setSettings(s);
     } catch (const puke::Error& e) {

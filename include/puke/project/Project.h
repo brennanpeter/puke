@@ -38,8 +38,12 @@ namespace puke {
 //   "settings": {
 //     "first_frame": 1001, "last_frame": 1100,     (default 1 and 1)
 //     "fps": 24,                                   (default 24)
-//     "format": {"width": 1920, "height": 1080}    (the project format;
-//   }                                               default 1920x1080)
+//     "format": {"width": 1920, "height": 1080},   (the project format;
+//                                                  default 1920x1080)
+//     "float_colorspace": "ACEScg"                 (Read's "auto" for float
+//   }                                               files that don't say;
+//                                                   default "Linear Rec.709
+//                                                   (sRGB)", and then left out)
 //
 // (Not to be confused with the top-level "format": "puke", which says what
 // kind of file this is.)

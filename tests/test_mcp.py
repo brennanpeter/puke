@@ -136,6 +136,12 @@ async def main():
         check(field(r, "is_error") and "outside" in text(r), "listing outside the roots is refused")
 
         data(await call("set_project", first_frame=1001, last_frame=1003, width=64, height=36))
+        check(data(await call("get_graph"))["float_colorspace"] == "Linear Rec.709 (sRGB)", "float files: Rec.709")
+        r = data(await call("set_project", float_colorspace="ACEScg"))
+        check(r["float_colorspace"] == "ACEScg" and r["frame_range"] == [1001, 1003], f"float_colorspace set: {r}")
+        r = await call("set_project", float_colorspace="Not A Space")
+        check(field(r, "is_error") and "no color space" in text(r), "an unknown float_colorspace is refused")
+        data(await call("set_project", float_colorspace="Linear Rec.709 (sRGB)"))
         read = data(await call("create_node", type="Read", name="Plate",
                                params={"file": "plates/plate.####.exr", "first": 1001, "last": 1003}))
         check(read["params"]["file"] == str((root / "plates" / "plate.####.exr").resolve()), "relative file made absolute")

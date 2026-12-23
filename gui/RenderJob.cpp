@@ -6,9 +6,9 @@
 
 namespace pukegui {
 
-RenderJob::RenderJob(const std::vector<puke::WriteNode*>& writes, int first, int last, const puke::Format& format,
+RenderJob::RenderJob(const std::vector<puke::WriteNode*>& writes, int first, int last, const puke::ProjectSettings& project,
                      QObject* parent)
-    : QObject(parent), first_(first), last_(last), format_(format) {
+    : QObject(parent), first_(first), last_(last), project_(project) {
     if (last < first) throw puke::Error("the last frame is before the first");
     if (writes.empty()) throw puke::Error("no Write nodes to render");
     for (puke::WriteNode* w : writes)
@@ -39,7 +39,7 @@ void RenderJob::run() {
             Event e;
             const QString prefix = QString("frame %1 %2").arg(f).arg(QString::fromStdString(t.name));
             try {
-                puke::RenderContext ctx{static_cast<double>(f), format_};
+                puke::RenderContext ctx = project_.context(f);
                 ctx.cancel = &cancel_;
                 const std::string path = t.write->execute(engine, *t.snapshot, ctx);
                 e.message = prefix + " -> " + QString::fromStdString(path);

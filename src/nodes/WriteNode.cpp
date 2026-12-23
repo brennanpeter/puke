@@ -97,10 +97,12 @@ std::string WriteNode::execute(Engine& engine, const Snapshot& snapshot, const R
     bool ok = out->open(tmpPath, spec);
     if (ok) {
         // Out of the working space. "auto" goes by the data type the format
-        // actually stores, which may differ from the one asked for.
+        // actually stores, which may differ from the one asked for; float
+        // files get the project's float color space, as Read's auto reads
+        // them back in.
         std::string colorspace = param<std::string>("colorspace", "auto");
         if (colorspace == "auto")
-            colorspace = out->spec().format.is_floating_point() ? "scene_linear" : "matte_paint";
+            colorspace = out->spec().format.is_floating_point() ? ctx.floatColorSpace : "matte_paint";
         try {
             ColorConfig::current()->convert(img, "scene_linear", colorspace, info.dataWindow);
         } catch (const Error& e) {
@@ -138,7 +140,7 @@ std::vector<ParamSpec> WriteNode::paramSpecs() const {
         make("file", Kind::File, std::string(), "Output path; frame tokens: #### %04d @@@"),
         choice("datatype", {"float", "half", "uint8", "uint16"}, "half", "Data type in the file"),
         compression,
-        colorSpace("colorspace", "auto", "Color space to write (auto: float files linear, integer files sRGB)", true),
+        colorSpace("colorspace", "auto", "Color space to write (auto: float files in the project's float color space, integer files sRGB)", true),
     };
 }
 

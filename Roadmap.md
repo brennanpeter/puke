@@ -61,7 +61,8 @@ Key decisions:
   loaded from C++, Python and `puke_render`.
 - [x] **Color management** (OpenColorIO 2.1+): one linear working space
   (the config's `scene_linear` role); Read and Write convert in and out
-  (`colorspace`, default `auto`: float files linear, integer files sRGB);
+  (`colorspace`, default `auto`: float files linear, by their
+  chromaticities or the project's float color space; integer files sRGB);
   ColorSpace node. Config from `$OCIO`, or puke's small built-in ACES config
   with ACES studio-config names.
 - [x] **OpenFX plugin hosting** (OFX 1.4, Linux): plugins from
@@ -162,13 +163,12 @@ screen plate.
   parameter, then click or drag a box in the viewer for its average.
   Until then the screen color is typed in (or read off the viewer's
   pixel readout).
-- **Read's "auto" colorspace**: auto takes float files to already be in
-  the working space (ACEScg). Much footage isn't: Tears of Steel, Blender
-  renders and most "linear" EXRs are linear Rec.709, which then looks
-  oversaturated with nothing to say why. Use the EXR's chromaticities
-  attribute when it has one; for float files without it, default to
-  linear Rec.709 rather than ACEScg (to decide); and show in the Read
-  which color space auto chose.
+- Done: **Read's "auto" colorspace**. Float files go by their EXR
+  chromaticities (linear Rec.709, ACEScg or ACES2065-1); without them, the
+  project's float color space (Project Settings, `float_colorspace`),
+  linear Rec.709 by default, as Peter decided. The Read shows what auto
+  chose and why. Write's auto writes float files in the same space, so
+  files round-trip.
 
 ### Later
 - Camera tracker: solve a moving camera from a plate (2D feature
@@ -219,8 +219,8 @@ Smaller items already marked in the code:
   Linux bundles only. Plugins' own multithreading runs on one thread
   (puke already renders tiles on every core). Parametric parameters
   (curves) aren't hosted. Plugins are never unloaded (`src/ofx/`).
-- **Color**: Read and Write convert on one thread (only integer files, or
-  an explicit color space, need converting at all). Color is always treated
+- **Color**: Read and Write convert on one thread (only files already in
+  the working space don't need converting). Color is always treated
   as premultiplied when there's an alpha channel; there's no switch for
   straight-alpha images yet. The built-in config has no camera log spaces
   (LogC, S-Log3, Log3G10...); studios with an ACES config get those via
@@ -228,6 +228,11 @@ Smaller items already marked in the code:
 - **Project files**: relative paths in Read and Write resolve against the
   working directory, not the project file's folder, so a project should be
   rendered from the folder its paths assume (`Project.h`).
+- **Color tags**: Write doesn't tag the EXRs it writes with
+  chromaticities, so a project set to ACEScg writes files other software
+  will take as Rec.709. Read only recognizes three sets of primaries
+  (others, such as P3, fall back to the project's default), and the MCP
+  server doesn't report what a Read's auto chose.
 - **Cancelling**: takes about one tile's work, as only the engine and
   OFX plugins (through `abort()`) check; built-in nodes don't check within
   a tile. `puke_render` and Python renders can't be cancelled yet (Ctrl+C

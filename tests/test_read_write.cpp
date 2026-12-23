@@ -116,7 +116,9 @@ static void testRoundTrip() {
             for (int x = -4; x < 20; ++x)
                 for (int c = 0; c < 4; ++c)
                     maxErr = std::max(maxErr, std::fabs(img.pixel(x, y)[c] - testValue(x, y, c, f)));
-        CHECK(maxErr == 0.0f);
+        // Written in linear Rec.709 (auto for float files), read back from it:
+        // the same values, to float precision.
+        CHECK(maxErr < 1e-5f);
         CHECK(!fs::exists(expandFramePattern(tmp("out/out.####.exr.partial"), f)));
     }
 }
@@ -451,9 +453,20 @@ static void testColorSpaces() {
     CHECK(maxDiff(g_engine.render(raw, {}, box), asSrgb) < 1.0f / 255);
     CHECK(maxDiff(g_engine.render(read, {}, box), working) < 0.02f);
 
-    // Float files are already in the working space: stored as is.
+    // Float files are stored in the project's float color space, linear
+    // Rec.709 unless changed, and read back from it (as half floats).
+    Image asRec709 = working;
+    ColorConfig::builtin()->convert(asRec709, "ACEScg", "Linear Rec.709 (sRGB)");
     useFile("color.exr");
+    CHECK(maxDiff(g_engine.render(raw, {}, box), asRec709) < 1e-3f);
+    CHECK(maxDiff(g_engine.render(read, {}, box), working) < 1e-3f);
+    // Or ACEScg, when the project says so.
+    RenderContext acescg;
+    acescg.floatColorSpace = "ACEScg";
+    for (Node* n : std::initializer_list<Node*>{&write, &read, &raw}) n->setParam("file", tmp("color_acescg.exr"));
+    write.execute(g_engine, acescg);
     CHECK(maxDiff(g_engine.render(raw, {}, box), working) < 1e-3f);
+    CHECK(maxDiff(g_engine.render(read, acescg, box), working) < 1e-3f);
 
     // An explicit color space: write ACEScct, read it back as ACEScct.
     write.setParam("colorspace", std::string("ACEScct"));
@@ -480,6 +493,83 @@ static void testColorSpaces() {
 
 // A Write run from a snapshot writes the graph as it was when the snapshot
 // was taken, its own parameters (the file name) included.
+// Read's "auto" for float files: by their chromaticities when known,
+// otherwise the project's float color space; autoColorSpace() says which
+// and why.
+static void testAutoColorSpace() {
+    const Box box{0, 0, 4, 4};
+    auto value = [](int x, int y, int c) { return c == 3 ? 1.0f : 0.1f * x + 0.05f * y + 0.2f * c + 0.1f; };
+    auto file = [&](const std::string& name, std::optional<std::array<float, 8>> chroma) {
+        test::ExrOptions o;
+        o.dataWindow = o.displayWindow = box;
+        o.chromaticities = chroma;
+        test::writeImage(tmp(name), o, value);
+    };
+    file("untagged.exr", std::nullopt);
+    file("rec709.exr", test::kRec709Chromaticities);
+    file("acescg.exr", test::kAcesCgChromaticities);
+    file("ap0.exr", std::array<float, 8>{0.7347f, 0.2653f, 0.0f, 1.0f, 0.0001f, -0.077f, 0.32168f, 0.33767f});
+    file("p3.exr", std::array<float, 8>{0.68f, 0.32f, 0.265f, 0.69f, 0.15f, 0.06f, 0.3127f, 0.3290f});
+
+    Image stored(box, {"R", "G", "B", "A"});
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x)
+            for (int c = 0; c < 4; ++c) stored.pixel(x, y)[c] = value(x, y, c);
+    auto from = [&](const std::string& cs) {
+        Image img = stored;
+        ColorConfig::builtin()->convert(img, cs, "ACEScg");
+        return img;
+    };
+
+    Graph g;
+    auto& read = g.create<ReadNode>("Read1");
+    Engine e(EngineOptions{.cacheBytes = 1 << 24});  // cached: the setting must be part of the key
+    RenderContext acescgDefault;
+    acescgDefault.floatColorSpace = "ACEScg";
+    auto check = [&](const std::string& name, const RenderContext& ctx, const std::string& cs, const std::string& reason) {
+        read.setParam("file", tmp(name));
+        CHECK(maxDiff(e.render(read, ctx, box), from(cs)) < 1e-4f);
+        const auto chosen = read.autoColorSpace(ctx);
+        CHECK(chosen && chosen->colorspace == cs);
+        CHECK(chosen && chosen->reason.find(reason) != std::string::npos);
+        if (chosen && chosen->reason.find(reason) == std::string::npos)
+            std::fprintf(stderr, "  %s: %s\n", name.c_str(), chosen->reason.c_str());
+    };
+    // Untagged: the project's default, linear Rec.709 unless changed.
+    check("untagged.exr", {}, "Linear Rec.709 (sRGB)", "doesn't say");
+    check("untagged.exr", acescgDefault, "ACEScg", "doesn't say");
+    // Tagged: what the file says, whatever the default.
+    check("rec709.exr", acescgDefault, "Linear Rec.709 (sRGB)", "chromaticities");
+    check("acescg.exr", {}, "ACEScg", "chromaticities");
+    check("ap0.exr", {}, "ACES2065-1", "chromaticities");
+    // Primaries puke doesn't know (P3): the default, saying so.
+    check("p3.exr", {}, "Linear Rec.709 (sRGB)", "aren't ones puke knows");
+
+    // Not auto, or nothing read: nothing to say.
+    read.setParam("file", tmp("untagged.exr"));
+    read.setParam("colorspace", std::string("ACEScg"));
+    CHECK(!read.autoColorSpace({}));
+    CHECK(maxDiff(e.render(read, {}, box), stored) < 1e-6f);
+    read.clearParam("colorspace");
+    read.setParam("file", tmp("untagged.####.exr"));
+    read.setParam("first", 5);
+    read.setParam("last", 5);
+    read.setParam("outside", std::string("black"));
+    CHECK(!read.autoColorSpace({1.0}));
+
+    // Integer files: sRGB, through the matte_paint role.
+    read.clearParam("first");
+    read.clearParam("last");
+    test::ExrOptions o;
+    o.dataWindow = o.displayWindow = box;
+    o.type = OIIO::TypeDesc::UINT16;
+    o.chromaticities.reset();
+    test::writeImage(tmp("int.tif"), o, value);
+    read.setParam("file", tmp("int.tif"));
+    const auto chosen = read.autoColorSpace({});
+    CHECK(chosen && chosen->colorspace == "matte_paint");
+}
+
 static void testWriteFromSnapshot() {
     Graph g;
     auto& src = g.create<SourceNode>("Src", Box{0, 0, 8, 4}, ChannelList{"R", "G", "B", "A"},
@@ -528,6 +618,7 @@ int main() {
         testWriteIsPassThrough();
         testCacheSeesFileChanges();
         testColorSpaces();
+        testAutoColorSpace();
         testWriteFromSnapshot();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
