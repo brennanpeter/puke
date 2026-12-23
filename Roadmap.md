@@ -163,6 +163,10 @@ screen plate.
   which color space auto chose.
 
 ### Later
+- Camera tracker: solve a moving camera from a plate (2D feature
+  tracks, then a 3D camera solve), so elements comped over a plate can
+  follow its camera move. Needs access to other frames than the one
+  rendering.
 - Sub-frame sampling for motion blur and retiming (curves already
   evaluate at any time).
 - Roto: per-point feather, motion blur, open strokes (paint).
