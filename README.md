@@ -43,6 +43,8 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   - Undo and redo for every edit.
   - Copy and paste, and backdrops.
   - Roto shapes drawn and edited in the viewer.
+  - Tracking in the viewer: place a Tracker's point and its pattern and
+    search squares, then track forwards or backwards, with Stop.
   - Colors picked from the viewer into a parameter (a pixel, or a box's
     average), such as the Keyer's screen color.
   - Proxy resolution.

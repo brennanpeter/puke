@@ -49,6 +49,7 @@
 #include "RotoTool.h"
 #include "TestUtil.h"
 #include "Timeline.h"
+#include "TrackerTool.h"
 #include "Viewer.h"
 #include "puke/core/Path.h"
 #include "puke/engine/Engine.h"
@@ -1029,6 +1030,165 @@ int main(int argc, char** argv) {
             CHECK(tool->press({p2[0], p2[1]}, 0.5));
             tool->release({p2[0], p2[1]});
             doc.removeNode(roto);
+        }
+
+        // --- Placing a Tracker's track in the viewer, and tracking.
+        {
+            QUndoStack& undo = doc.undoStack();
+            const puke::ProjectSettings settingsBefore = doc.settings();
+            puke::ProjectSettings range = settingsBefore;
+            range.firstFrame = 1001;
+            range.lastFrame = 1009;
+            doc.setSettings(range);
+            doc.setFrame(1001);
+
+            // A soft disc moving 2 pixels right and 1 down a frame.
+            puke::Node& bg = doc.createNode("Constant", {1500, 0});
+            puke::Node& disc = doc.createNode("Roto", {1500, 50}, &bg);
+            doc.setParam(disc, "output", std::string("rgba"));
+            doc.setParam(disc, "feather", 4.0);
+            doc.setParam(disc, "shape", std::string("M 50 30 C 50 35.5 45.5 40 40 40 C 34.5 40 30 35.5 30 30 "
+                                                    "C 30 24.5 34.5 20 40 20 C 45.5 20 50 24.5 50 30 Z"));
+            puke::Node& move = doc.createNode("Transform", {1500, 100}, &disc);
+            puke::Curve slide;
+            slide.setKey(1001, puke::Vec2{0, 0}, puke::Curve::Interp::Linear);
+            slide.setKey(1009, puke::Vec2{16, 8}, puke::Curve::Interp::Linear);
+            doc.editCurve(move, "translate", slide, "Slide");
+
+            TrackerTool* tool = viewer.trackerTool();
+            auto* back = find<QToolButton>(viewer, "trackBackward");
+            auto* forward = find<QToolButton>(viewer, "trackForward");
+            auto* stop = find<QToolButton>(viewer, "trackStop");
+            auto* status = find<QLabel>(viewer, "trackStatus");
+            CHECK(back && forward && stop && status && forward->isHidden() && !tool->node());
+
+            // A new Tracker starts on this frame, tracking the middle of its
+            // input; selecting it shows the Track buttons.
+            puke::Node& tracker = doc.createNode("Tracker", {1500, 150}, &move);
+            const puke::Box f = puke::Engine().info(move, doc.settings().context(1001)).displayWindow;
+            CHECK(tracker.param<int>("reference_frame", 0) == 1001);
+            CHECK((tracker.param<puke::Vec2>("track", {}) == puke::Vec2{(f.x0 + f.x1) / 2.0, (f.y0 + f.y1) / 2.0}));
+            CHECK(doc.selected() == &tracker && tool->node() == &tracker);
+            CHECK(!forward->isHidden() && !back->isHidden() && forward->isEnabled() && !stop->isEnabled());
+            doc.setSelected(&move);
+            CHECK(forward->isHidden() && !tool->node());
+            doc.setSelected(&tracker);
+            doc.setViewed(&tracker);
+            CHECK(waitFor([&] { return !viewer.busy(); }));
+            ViewerCanvas* canvas = viewer.canvas();
+            canvas->oneToOne();
+            canvas->centerOn({50, 40});
+            QApplication::processEvents();
+
+            auto mouse = [&](QEvent::Type t, QPointF image, Qt::MouseButtons held) {
+                const QPointF wp = canvas->toWidget(image);
+                QMouseEvent e(t, wp, canvas->mapToGlobal(wp), Qt::LeftButton, held, Qt::NoModifier);
+                QApplication::sendEvent(canvas, &e);
+            };
+            auto dragTo = [&](QPointF from, QPointF to) {
+                mouse(QEvent::MouseButtonPress, from, Qt::LeftButton);
+                mouse(QEvent::MouseMove, (from + to) / 2, Qt::LeftButton);
+                mouse(QEvent::MouseMove, to, Qt::LeftButton);
+                mouse(QEvent::MouseButtonRelease, to, Qt::NoButton);
+            };
+            auto track = [&] { return tracker.param<puke::Vec2>("track", {}); };
+
+            // Drag inside the pattern square to move the track; drag the
+            // squares' edges to resize them. One undo step each.
+            doc.setParam(tracker, "track", puke::Vec2{30, 20});
+            int steps = undo.index();
+            dragTo({31, 21}, {41, 31});
+            CHECK((track() == puke::Vec2{40, 30}) && undo.index() == steps + 1);
+            dragTo({40 + 12.5, 30}, {40 + 15, 30});  // the pattern square's right edge
+            CHECK(tracker.param<int>("pattern_size", 0) == 30 && undo.index() == steps + 2);
+            dragTo({40, 30 - 37.5}, {40, 30 - 40});  // the search square's top edge
+            CHECK(tracker.param<int>("search_size", 0) == 80 && undo.index() == steps + 3);
+            // The search square stays wider than the pattern's.
+            dragTo({40, 30 - 40}, {40, 30 - 5});
+            CHECK(tracker.param<int>("search_size", 0) == 32);
+            undo.undo();
+            CHECK(tracker.param<int>("search_size", 0) == 80 && (track() == puke::Vec2{40, 30}));
+            // Clicking away from the squares leaves it alone.
+            steps = undo.index();
+            dragTo({140, 80}, {150, 85});
+            CHECK((track() == puke::Vec2{40, 30}) && undo.index() == steps);
+
+            // Track forwards from the first frame: keyed on every frame as
+            // one undo step, ending on the last frame tracked.
+            forward->click();
+            CHECK(tool->tracking() && !forward->isEnabled() && !back->isEnabled() && stop->isEnabled());
+            CHECK(status->text().startsWith("Tracking Tracker"));
+            canvas->grab();  // paints the track as it goes
+            CHECK(waitFor([&] { return !tool->tracking(); }));
+            CHECK(status->text() == "Tracked 8 frames");
+            CHECK(forward->isEnabled() && !stop->isEnabled());
+            CHECK(undo.index() == steps + 1 && undo.text(undo.index() - 1) == "Track Tracker1 forward");
+            const puke::Curve* c = tracker.curve("track");
+            CHECK(c && c->keys().size() == 9 && doc.frame() == 1009);
+            bool close = true;
+            for (const auto& k : c->keys()) {
+                const auto p = std::get<puke::Vec2>(k.value);
+                close = close && k.interp == puke::Curve::Interp::Linear &&
+                        std::fabs(p[0] - (40 + 2 * (k.frame - 1001))) < 0.05 &&
+                        std::fabs(p[1] - (30 + (k.frame - 1001))) < 0.05;
+            }
+            CHECK(close);
+            canvas->grab();  // the keyed path
+            undo.undo();
+            CHECK(!tracker.animated("track") && (track() == puke::Vec2{40, 30}));
+            undo.redo();
+            CHECK(tracker.curve("track")->keys().size() == 9);
+
+            // Backwards from the last frame, to the first; at the first frame
+            // there's nowhere to go.
+            back->click();
+            CHECK(waitFor([&] { return !tool->tracking(); }));
+            CHECK(status->text() == "Tracked 8 frames" && doc.frame() == 1001);
+            CHECK(undo.text(undo.index() - 1) == "Track Tracker1 backward");
+            CHECK(std::fabs(std::get<puke::Vec2>(*tracker.valueAt("track", 1001))[0] - 40) < 0.05);
+            steps = undo.index();
+            back->click();
+            CHECK(!tool->tracking() && status->text() == "already at the start of the frame range" &&
+                  undo.index() == steps);
+
+            // Stopping keeps what's been tracked (unless it got to the end first).
+            forward->click();
+            stop->click();
+            CHECK(waitFor([&] { return !tool->tracking(); }));
+            CHECK(status->text().startsWith("Stopped after") || status->text() == "Tracked 8 frames");
+
+            // Something it can't follow: a flat patch. Nothing's keyed.
+            doc.setFrame(1001);
+            doc.removeAnimation(tracker, "track");
+            doc.setParam(tracker, "track", puke::Vec2{120, 70});
+            steps = undo.index();
+            forward->click();
+            CHECK(waitFor([&] { return !tool->tracking(); }));
+            CHECK(status->text().startsWith("Tracked 0 frames, then stopped: frame 1002:"));
+            CHECK(undo.index() == steps && !tracker.animated("track") && doc.frame() == 1001);
+            // A long message doesn't widen the window.
+            QApplication::processEvents();
+            CHECK(w.width() == 1400);
+
+            // The Tracker deleted while it tracks: nothing's keyed, and undoing
+            // the delete brings it back as it was.
+            doc.setParam(tracker, "track", puke::Vec2{40, 30});
+            forward->click();
+            doc.removeNode(tracker);
+            CHECK(!forward->isHidden() && stop->isEnabled());  // still tracking: Stop stays
+            CHECK(waitFor([&] { return !tool->tracking(); }));
+            CHECK(status->text() == "Tracked, but the Tracker is gone: nothing keyed" && forward->isHidden());
+            undo.undo();
+            CHECK(doc.graph().find("Tracker1") == &tracker && !tracker.animated("track"));
+
+            // Nothing to track.
+            doc.disconnect(tracker, 0);
+            doc.setSelected(&tracker);
+            forward->click();
+            CHECK(!tool->tracking() && status->text().contains("nothing to track"));
+
+            doc.removeNodes({&tracker, &move, &disc, &bg});
+            doc.setSettings(settingsBefore);
         }
 
         // --- The curve editor.

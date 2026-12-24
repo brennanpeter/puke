@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "puke/engine/Snapshot.h"
 #include "puke/graph/Graph.h"
 #include "puke/graph/Node.h"
 
@@ -32,7 +33,9 @@ namespace puke {
 //                                       where it is on the reference frame;
 //                                       match-move: moved as the feature moves
 //                                       from there
-//   reference_frame  (int, 1)           the frame where the input isn't moved
+//   reference_frame  (int, 1)           the frame where the input isn't moved.
+//                                       puke_gui sets it to the current frame
+//                                       when it creates the node.
 class TrackerNode : public Node {
 public:
     std::string description() const override {
@@ -100,5 +103,21 @@ struct TrackResult {
 TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& project, int first, int last,
                         const std::atomic<bool>* cancel = nullptr,
                         const std::function<void(const TrackKey&)>& progress = {});
+
+// trackFrames() in two halves, for tracking on another thread (puke_gui):
+// planTrack() reads the tracker's parameters at `first` and snapshots its
+// input, on the thread that edits the graph, and throws Error where
+// trackFrames() would; runTrack() does the tracking, using only the plan.
+struct TrackPlan {
+    std::string name;  // the tracker's, for messages
+    int first = 0, last = 0;
+    Vec2 start{};
+    int patternSize = 25, searchSize = 75;
+    double minScore = 0.8;
+    std::shared_ptr<const Snapshot> input;
+};
+TrackPlan planTrack(const TrackerNode& tracker, int first, int last);
+TrackResult runTrack(const TrackPlan& plan, const ProjectSettings& project, const std::atomic<bool>* cancel = nullptr,
+                     const std::function<void(const TrackKey&)>& progress = {});
 
 }  // namespace puke

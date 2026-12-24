@@ -158,35 +158,46 @@ std::optional<PatternMatch> findPattern(const Image& a, Vec2 from, const Image& 
     return m;
 }
 
-TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& project, int first, int last,
-                        const std::atomic<bool>* cancel, const std::function<void(const TrackKey&)>& progress) {
+TrackPlan planTrack(const TrackerNode& tracker, int first, int last) {
     const Node* input = tracker.input(0);
     if (!input) throw Error(tracker.name() + ": nothing to track: its input isn't connected");
     auto value = [&](const std::string& key) { return tracker.valueAt(key, first); };
-    const auto trackAt = value("track");
-    const Vec2 start = trackAt ? asVec2(*trackAt, tracker.name() + ": track") : Vec2{0, 0};
     auto number = [&](const std::string& key, double fallback) {
         const auto v = value(key);
         return v ? asNumber(*v, tracker.name() + ": " + key) : fallback;
     };
-    const int patternSize = static_cast<int>(std::lround(number("pattern_size", 25)));
-    const int searchSize = static_cast<int>(std::lround(number("search_size", 75)));
-    const double minScore = number("min_score", 0.8);
-    if (patternSize < 3) throw Error(tracker.name() + ": pattern_size must be at least 3");
-    if (searchSize <= patternSize + 1) throw Error(tracker.name() + ": search_size must be bigger than pattern_size");
+    TrackPlan plan;
+    plan.name = tracker.name();
+    plan.first = first;
+    plan.last = last;
+    const auto trackAt = value("track");
+    plan.start = trackAt ? asVec2(*trackAt, tracker.name() + ": track") : Vec2{0, 0};
+    plan.patternSize = static_cast<int>(std::lround(number("pattern_size", 25)));
+    plan.searchSize = static_cast<int>(std::lround(number("search_size", 75)));
+    plan.minScore = number("min_score", 0.8);
+    if (plan.patternSize < 3) throw Error(tracker.name() + ": pattern_size must be at least 3");
+    if (plan.searchSize <= plan.patternSize + 1)
+        throw Error(tracker.name() + ": search_size must be bigger than pattern_size");
+    plan.input = std::make_shared<const Snapshot>(Snapshot::of(*input));
+    return plan;
+}
 
+TrackResult runTrack(const TrackPlan& plan, const ProjectSettings& project, const std::atomic<bool>* cancel,
+                     const std::function<void(const TrackKey&)>& progress) {
+    const int first = plan.first, last = plan.last;
+    const Vec2 start = plan.start;
     TrackResult result;
     result.keys.push_back({double(first), start, 1});
     if (progress) progress(result.keys.back());
 
-    const Snapshot snap = Snapshot::of(*input);
+    const Snapshot& snap = *plan.input;
     Engine engine;
     // Around `p`, `radius` pixels each way, plus a pixel for bilinear sampling.
     auto around = [](Vec2 p, int radius) {
         return Box{static_cast<int>(std::floor(p[0])) - radius - 1, static_cast<int>(std::floor(p[1])) - radius - 1,
                    static_cast<int>(std::floor(p[0])) + radius + 2, static_cast<int>(std::floor(p[1])) + radius + 2};
     };
-    const Image patternImage = engine.render(snap, project.context(first), around(start, patternSize / 2 + 1));
+    const Image patternImage = engine.render(snap, project.context(first), around(start, plan.patternSize / 2 + 1));
 
     const int step = last >= first ? 1 : -1;
     Vec2 position = start, velocity{0, 0};
@@ -196,14 +207,14 @@ TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& proje
             break;
         }
         const Vec2 guess{position[0] + velocity[0], position[1] + velocity[1]};
-        const Image image = engine.render(snap, project.context(f), around(guess, searchSize / 2 + 1));
+        const Image image = engine.render(snap, project.context(f), around(guess, plan.searchSize / 2 + 1));
         std::string why;
-        const auto match = findPattern(patternImage, start, image, guess, patternSize, searchSize, &why);
+        const auto match = findPattern(patternImage, start, image, guess, plan.patternSize, plan.searchSize, &why);
         if (!match) {
             result.stopped = "frame " + std::to_string(f) + ": " + why;
             break;
         }
-        if (match->score < minScore) {
+        if (match->score < plan.minScore) {
             char score[32];
             std::snprintf(score, sizeof score, "%.2f", match->score);
             result.stopped = "frame " + std::to_string(f) + ": the best match scored " + score +
@@ -216,6 +227,11 @@ TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& proje
         if (progress) progress(result.keys.back());
     }
     return result;
+}
+
+TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& project, int first, int last,
+                        const std::atomic<bool>* cancel, const std::function<void(const TrackKey&)>& progress) {
+    return runTrack(planTrack(tracker, first, last), project, cancel, progress);
 }
 
 // --- the node

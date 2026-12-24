@@ -1,15 +1,13 @@
 #pragma once
 
-#include <QObject>
 #include <QPointF>
 #include <QString>
 
 #include <functional>
 #include <optional>
 
+#include "ViewerTool.h"
 #include "puke/core/Path.h"
-
-class QPainter;
 
 namespace puke {
 class Node;
@@ -20,8 +18,6 @@ namespace pukegui {
 class Document;
 
 // Drawing and editing the shape of the selected Roto node in the viewer.
-// The canvas forwards its mouse and key events (in image pixel coordinates)
-// and asks it to paint over the picture.
 //
 //   Draw mode (the viewer's Draw button): click to add points to a new
 //   shape, click-drag to add a smooth point (dragging pulls its handles);
@@ -32,7 +28,7 @@ class Document;
 //
 // Every gesture is one undo step. An animated shape is edited as it is at
 // the current frame, and an edit sets a key there.
-class RotoTool : public QObject {
+class RotoTool : public ViewerTool {
     Q_OBJECT
 public:
     explicit RotoTool(Document& doc, QObject* parent = nullptr);
@@ -44,23 +40,15 @@ public:
 
     // Selected point: (curve, knot).
     std::optional<std::pair<int, int>> selection() const { return selected_; }
-    // Whether the canvas should take `key` from the window's shortcuts.
-    bool wantsKey(int key) const;
-
-    // Events, with `tolerance` the hit distance in image pixels. Each
-    // returns whether it used the event.
-    bool press(QPointF p, double tolerance);
-    bool move(QPointF p);
-    bool release(QPointF p);
-    bool doubleClick(QPointF p, double tolerance);
-    bool key(int key);
-
-    // Draws the shape and handles; `toWidget` maps image to widget points,
-    // `zoom` is widget pixels per image pixel.
-    void paint(QPainter& p, const std::function<QPointF(QPointF)>& toWidget, double zoom) const;
+    bool wantsKey(int key) const override;
+    bool press(QPointF p, double tolerance) override;
+    bool move(QPointF p) override;
+    bool release(QPointF p) override;
+    bool doubleClick(QPointF p, double tolerance) override;
+    bool key(int key) override;
+    void paint(QPainter& p, const std::function<QPointF(QPointF)>& toWidget, double zoom) const override;
 
 signals:
-    void changed();  // repaint
     void drawingChanged(bool drawing);
 
 private:
