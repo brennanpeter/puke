@@ -201,9 +201,9 @@ screen plate.
 
 Smaller items already marked in the code:
 
-- **Read**: reopens the file on every request; tiled files are read whole
-  then cropped. Needs an open-file/tile cache, which would also let Read
-  use engine tiles (`ReadNode.h`, `ReadNode.cpp`).
+- **Read**: opens the file again for every band of rows it reads (once
+  per 64 rows), and reads whole rows however narrow the region asked for.
+  An open-file cache would save the opens (`ReadNode.cpp`).
 - **Read**: frames are sampled at the nearest whole frame (`ReadNode.cpp`).
 - **Read**: deep images aren't supported yet (`ReadNode.cpp`).
 - **Write**: an offset data window can't be written to PNG or JPEG; should
@@ -215,8 +215,7 @@ Smaller items already marked in the code:
   An approximation (repeated box blurs, or blurring a scaled-down copy)
   would make big blurs cheap, at the cost of exactness (`BlurNode.cpp`).
 - **Memory**: the engine reuses its own whole-frame buffers between nodes
-  and renders, but Read allocates fresh ones for every frame it reads
-  (`ReadNode.cpp`), and every render hands its caller a new image.
+  and renders, but every render hands its caller a new image.
   Crop and Transform still read through bounds-checked `Image::at()`.
 - **GUI**: there's no keyboard shortcuts editor.
 - **Animation**: OFX plugins see their parameters at the frame being
@@ -233,8 +232,8 @@ Smaller items already marked in the code:
   Linux bundles only. Plugins' own multithreading runs on one thread
   (puke already renders tiles on every core). Parametric parameters
   (curves) aren't hosted. Plugins are never unloaded (`src/ofx/`).
-- **Color**: Read and Write convert on one thread (only files already in
-  the working space don't need converting). Color is always treated
+- **Color**: Write converts on one thread (Read converts each band of
+  rows on its own thread). Color is always treated
   as premultiplied when there's an alpha channel; there's no switch for
   straight-alpha images yet. The built-in config has no camera log spaces
   (LogC, S-Log3, Log3G10...); studios with an ACES config get those via

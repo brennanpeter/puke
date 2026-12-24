@@ -449,6 +449,9 @@ static void testTileGrid() {
     CHECK(tiles == expected);
     CHECK((tilesOf({0, 0, 64, 64}, 64) == std::vector<Box>{{0, 0, 64, 64}}));
     CHECK(tilesOf({}, 64).empty());
+    // Bands of rows: the same grid rows, across the whole region.
+    CHECK((tilesOf({-5, 3, 10, 9}, 4, true) == std::vector<Box>{{-5, 3, 10, 4}, {-5, 4, 10, 8}, {-5, 8, 10, 9}}));
+    CHECK(tilesOf({}, 64, true).empty());
     CHECK_THROWS(tilesOf({0, 0, 1, 1}, 0), "tile size must be at least 1");
     CHECK_THROWS(Engine(EngineOptions{1, 0}), "tile size must be at least 1");
 }

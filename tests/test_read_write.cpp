@@ -125,6 +125,8 @@ static void testFileSequences() {
     CHECK(!isImageFile(tmp("notes.txt")) && !isImageFile(tmp("missing.exr")));
 }
 
+static float maxDiff(const Image& a, const Image& b);
+
 static void testRoundTrip() {
     makeTestFrame(tmp("in.0001.exr"), 1);
     makeTestFrame(tmp("in.0002.exr"), 2);
@@ -143,10 +145,12 @@ static void testRoundTrip() {
 
     for (int f = 1; f <= 2; ++f) write.execute(g_engine, {static_cast<double>(f)});
 
-    // Read opts out of tiling: it opens the file once, however small the tiles.
+    // Read's tiles are bands of rows across the whole region (here, rows
+    // -2..10 in bands of 2), and match one read of the lot.
     Engine tiny(EngineOptions{4, 2});
-    tiny.render(read, {1.0}, {-4, -2, 20, 10});
-    CHECK(tiny.lastStats().tilesComputed == 1);
+    const Image banded = tiny.render(read, {1.0}, {-4, -2, 20, 10});
+    CHECK(tiny.lastStats().tilesComputed == 6);
+    CHECK(maxDiff(banded, Engine(EngineOptions{1, 1 << 20}).render(read, {1.0}, {-4, -2, 20, 10})) == 0.0f);
 
     // Re-read what was written and compare every pixel.
     auto& check = g.create<ReadNode>("Check");
@@ -224,17 +228,22 @@ static void testTiledRead() {
     auto& read = g.create<ReadNode>("Read1");
     read.setParam("file", tmp("tiled.exr"));
 
-    for (Box region : {Box{3, 10, 20, 22}, Box{-5, -3, 45, 37}, Box{40, 30, 60, 50}, Box{-20, 36, 0, 40}}) {
-        Image img = g_engine.render(read, {}, region);
-        CHECK(img.region() == region);
-        float maxErr = 0;
-        for (int y = region.y0; y < region.y1; ++y)
-            for (int x = region.x0; x < region.x1; ++x)
-                for (int c = 0; c < 4; ++c) {
-                    const float want = o.dataWindow.contains(x, y) ? testValue(x, y, c, 0) : 0.0f;
-                    maxErr = std::max(maxErr, std::fabs(img.pixel(x, y)[c] - want));
-                }
-        CHECK(maxErr == 0.0f);
+    // Bands of 5 and 7 rows cut the file's rows of tiles at odd places;
+    // each reads only the rows of tiles it needs.
+    Engine bands5(EngineOptions{4, 5}), bands7(EngineOptions{4, 7});
+    for (Engine* e : {&g_engine, &bands5, &bands7}) {
+        for (Box region : {Box{3, 10, 20, 22}, Box{-5, -3, 45, 37}, Box{40, 30, 60, 50}, Box{-20, 36, 0, 40}}) {
+            Image img = e->render(read, {}, region);
+            CHECK(img.region() == region);
+            float maxErr = 0;
+            for (int y = region.y0; y < region.y1; ++y)
+                for (int x = region.x0; x < region.x1; ++x)
+                    for (int c = 0; c < 4; ++c) {
+                        const float want = o.dataWindow.contains(x, y) ? testValue(x, y, c, 0) : 0.0f;
+                        maxErr = std::max(maxErr, std::fabs(img.pixel(x, y)[c] - want));
+                    }
+            CHECK(maxErr == 0.0f);
+        }
     }
 }
 
@@ -435,14 +444,14 @@ static void testCacheSeesFileChanges() {
     Engine e(EngineOptions{.cacheBytes = 64 << 20});
     const Box region{-4, -2, 20, 10};
     CHECK_NEAR(e.render(read, {}, region).pixel(3, 2)[1], testValue(3, 2, 1, 1));
-    e.render(read, {}, region);
-    CHECK(e.lastStats().tilesFromCache == 1 && e.lastStats().tilesComputed == 0);
+    e.render(read, {}, region);  // two bands: rows -2..0 and 0..10
+    CHECK(e.lastStats().tilesFromCache == 2 && e.lastStats().tilesComputed == 0);
 
     makeTestFrame(path, 7);
     // Make sure the timestamp moves even on filesystems with coarse mtimes.
     fs::last_write_time(path, fs::last_write_time(path) + std::chrono::seconds(2));
     CHECK_NEAR(e.render(read, {}, region).pixel(3, 2)[1], testValue(3, 2, 1, 7));
-    CHECK(e.lastStats().tilesComputed == 1);
+    CHECK(e.lastStats().tilesComputed == 2);
 
     // A sequence's frames are different files, so each frame reads its own,
     // even though Read leaves the frame itself out of its cache key; held

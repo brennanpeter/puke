@@ -153,34 +153,37 @@ Image ReadNode::readRegion(const RenderContext& ctx, const Box& region) const {
     const Box want = region.intersect(fi.dataWindow);
     if (want.empty()) return out;
 
-    // Read whole rows covering the wanted region from the file's data window,
-    // then copy the wanted columns into the output.
-    // TODO: tile-aligned reads for tiled files, and an open-file/tile cache.
-    const Box rows{fi.dataWindow.x0, want.y0, fi.dataWindow.x1, want.y1};
-    std::vector<float> buf(static_cast<std::size_t>(rows.area()) * nch);
-
+    // Files hold whole rows (or whole rows of tiles), so read the rows of
+    // the file's data window that the region covers, then keep its columns.
+    // When the region spans the data window's width, read straight into it.
+    const Box& dw = fi.dataWindow;
     bool ok;
-    if (f.spec.tile_width > 0) {
-        // Tiled files: read the full image, then crop. Simple, not fast.
-        buf.resize(static_cast<std::size_t>(fi.dataWindow.area()) * nch);
-        ok = f.in->read_image(0, 0, 0, nch, OIIO::TypeDesc::FLOAT, buf.data());
-        if (ok) {
-            const std::size_t rowFloats = static_cast<std::size_t>(rows.width()) * nch;
-            const std::size_t skip = static_cast<std::size_t>(want.y0 - fi.dataWindow.y0) * rowFloats;
-            std::memmove(buf.data(), buf.data() + skip, rows.height() * rowFloats * sizeof(float));
-        }
+    if (f.spec.tile_width == 0 && region.x0 <= dw.x0 && region.x1 >= dw.x1) {
+        ok = f.in->read_scanlines(0, 0, want.y0, want.y1, 0, 0, nch, OIIO::TypeDesc::FLOAT, out.pixel(dw.x0, want.y0),
+                                  OIIO::AutoStride, static_cast<OIIO::stride_t>(out.rowStride() * sizeof(float)));
     } else {
-        ok = f.in->read_scanlines(0, 0, want.y0, want.y1, 0, 0, nch, OIIO::TypeDesc::FLOAT,
-                                  buf.data());
+        // Tiled files: the rows of tiles covering the wanted rows (tiles
+        // start at the data window's corner; the last may be cut short).
+        Box rows{dw.x0, want.y0, dw.x1, want.y1};
+        if (const int th = f.spec.tile_height; f.spec.tile_width > 0 && th > 0) {
+            rows.y0 = dw.y0 + (want.y0 - dw.y0) / th * th;
+            rows.y1 = std::min(dw.y1, dw.y0 + (want.y1 - dw.y0 + th - 1) / th * th);
+        }
+        std::vector<float> buf(static_cast<std::size_t>(rows.area()) * nch);
+        ok = f.spec.tile_width > 0
+                 ? f.in->read_tiles(0, 0, rows.x0, rows.x1, rows.y0, rows.y1, 0, 1, 0, nch, OIIO::TypeDesc::FLOAT,
+                                    buf.data())
+                 : f.in->read_scanlines(0, 0, rows.y0, rows.y1, 0, 0, nch, OIIO::TypeDesc::FLOAT, buf.data());
+        if (ok) {
+            const std::size_t copyBytes = static_cast<std::size_t>(want.width()) * nch * sizeof(float);
+            for (int y = want.y0; y < want.y1; ++y) {
+                const float* src =
+                    buf.data() + (static_cast<std::size_t>(y - rows.y0) * rows.width() + (want.x0 - rows.x0)) * nch;
+                std::memcpy(out.pixel(want.x0, y), src, copyBytes);
+            }
+        }
     }
     if (!ok) throw Error(name() + ": failed reading '" + path + "': " + f.in->geterror());
-
-    const std::size_t copyBytes = static_cast<std::size_t>(want.width()) * nch * sizeof(float);
-    for (int y = want.y0; y < want.y1; ++y) {
-        const float* src = buf.data() +
-                           (static_cast<std::size_t>(y - rows.y0) * rows.width() + (want.x0 - rows.x0)) * nch;
-        std::memcpy(out.pixel(want.x0, y), src, copyBytes);
-    }
 
     // Into the working space.
     std::string colorspace = param<std::string>("colorspace", "auto");
