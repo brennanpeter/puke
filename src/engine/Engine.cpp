@@ -33,20 +33,6 @@ auto inNode(const Entry& e, const char* stage, F&& f, std::span<const ImageInfo*
     }
 }
 
-std::vector<ImageInfo> computeInfos(const Snapshot& snap, const RenderContext& ctx) {
-    const auto& entries = snap.entries();
-    std::vector<ImageInfo> infos(entries.size());
-    std::vector<const ImageInfo*> ins;
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        const Entry& e = entries[i];
-        ins.assign(e.inputs.size(), nullptr);
-        for (std::size_t j = 0; j < e.inputs.size(); ++j)
-            if (e.inputs[j] >= 0) ins[j] = &infos[e.inputs[j]];
-        infos[i] = inNode(e, "info", [&] { return e.node->computeInfo(ctx, ins); });
-    }
-    return infos;
-}
-
 // Floor division, so negative coordinates land in the right tile.
 int floorDiv(int a, int b) { return a / b - ((a % b != 0) && ((a < 0) != (b < 0))); }
 
@@ -101,6 +87,37 @@ RenderContext atFrame(const RenderContext& ctx, double frame) {
     RenderContext c = ctx;
     c.frame = frame;
     return c;
+}
+
+// Each node's info, bottom-up. A node that reads inputs at other frames
+// (Node::inputFrames) gets their infos there too, for Node::inputInfoAt():
+// each worked out from the part of the graph above the input, at that frame.
+std::vector<ImageInfo> computeInfos(const Snapshot& animated, const RenderContext& ctx) {
+    const Snapshot snap = animated.at(ctx.frame);
+    const auto& entries = snap.entries();
+    std::vector<ImageInfo> infos(entries.size());
+    std::vector<const ImageInfo*> ins;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const Entry& e = entries[i];
+        const CurveMap* curves = animated.entries()[i].curves.get();
+        ins.assign(e.inputs.size(), nullptr);
+        std::vector<std::pair<int, double>> wanted;
+        for (std::size_t j = 0; j < e.inputs.size(); ++j) {
+            if (e.inputs[j] < 0) continue;
+            ins[j] = &infos[e.inputs[j]];
+            for (double f : inputFrames(e, curves, ctx, static_cast<int>(j)).others)
+                wanted.emplace_back(static_cast<int>(j), f);
+        }
+        std::vector<ImageInfo> otherInfos;
+        otherInfos.reserve(wanted.size());
+        std::vector<InputAtFrame> others;
+        for (const auto& [j, f] : wanted) {
+            otherInfos.push_back(computeInfos(animated.upTo(e.inputs[j]), atFrame(ctx, f)).back());
+            others.push_back({j, f, nullptr, &otherInfos.back()});
+        }
+        infos[i] = inNode(e, "info", [&] { return e.node->computeInfo(ctx, ins); }, {}, curves, others);
+    }
+    return infos;
 }
 
 // Each node's cache key, bottom-up: the node's identity, type and
@@ -193,7 +210,7 @@ void checkScale(const RenderContext& ctx) {
 
 ImageInfo Engine::info(const Snapshot& snapshot, const RenderContext& ctx) {
     checkScale(ctx);
-    return computeInfos(snapshot.at(ctx.frame), ctx).back();
+    return computeInfos(snapshot, ctx).back();
 }
 
 namespace {
@@ -244,7 +261,7 @@ Image Engine::renderSnapshot(const Snapshot& animated, const RenderContext& ctx,
                              ImageInfo* clippedInfo) {
     const Snapshot snap = animated.at(ctx.frame);  // parameters as they are at this frame
     const auto& entries = snap.entries();
-    const std::vector<ImageInfo> infos = computeInfos(snap, ctx);
+    const std::vector<ImageInfo> infos = computeInfos(animated, ctx);
     const std::vector<std::uint64_t> hashes =
         cache_ ? computeHashes(animated, ctx) : std::vector<std::uint64_t>(entries.size());
     const int n = static_cast<int>(entries.size());

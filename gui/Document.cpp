@@ -340,6 +340,8 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
     // Made and checked before anything is recorded: a failure leaves no step.
     std::shared_ptr<puke::Node> node(puke::createNode(type, freeName(type)));
     node->setPosition(puke::Vec2{position.x(), position.y()});
+    // A frame hold holds the frame the user is on.
+    if (type == "FrameHold") node->setParam("frame", frame_);
     std::vector<Connection> conns;
     if (upstream && node->maxInputs() > 0) {
         conns.push_back({upstream->shared_from_this(), node, 0});
