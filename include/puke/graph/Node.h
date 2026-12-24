@@ -240,6 +240,11 @@ public:
     // would repeat (e.g. opening a file); the node then gets its whole
     // region in one call, on one thread.
     virtual bool supportsTiles() const { return true; }
+    // With tiles: whether each should be a band of rows across the whole
+    // region rather than a square. For nodes that get their pixels a whole
+    // row at a time (Read, decoding a file by scanlines), where square
+    // tiles would each decode the same rows again.
+    virtual bool tilesAreRows() const { return false; }
 
     // Whether this node's output can change from frame to frame by itself:
     // besides its parameters, which the engine evaluates at the frame, and

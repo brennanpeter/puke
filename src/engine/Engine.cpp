@@ -96,12 +96,17 @@ std::vector<std::uint64_t> computeHashes(const Snapshot& snap, const RenderConte
 
 }  // namespace
 
-std::vector<Box> tilesOf(const Box& region, int tileSize) {
+std::vector<Box> tilesOf(const Box& region, int tileSize, bool fullRows) {
     std::vector<Box> tiles;
     if (region.empty()) return tiles;
     if (tileSize < 1) throw Error("tile size must be at least 1, not " + std::to_string(tileSize));
     const int tx0 = floorDiv(region.x0, tileSize), tx1 = floorDiv(region.x1 - 1, tileSize);
     const int ty0 = floorDiv(region.y0, tileSize), ty1 = floorDiv(region.y1 - 1, tileSize);
+    if (fullRows) {
+        for (int ty = ty0; ty <= ty1; ++ty)
+            tiles.push_back(Box{region.x0, ty * tileSize, region.x1, (ty + 1) * tileSize}.intersect(region));
+        return tiles;
+    }
     tiles.reserve(static_cast<std::size_t>(tx1 - tx0 + 1) * (ty1 - ty0 + 1));
     for (int ty = ty0; ty <= ty1; ++ty)
         for (int tx = tx0; tx <= tx1; ++tx) {
@@ -227,7 +232,7 @@ Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const B
         regions[i] = regions[i].intersect(infos[i].dataWindow);
         if (regions[i].empty()) continue;
 
-        tiles[i] = node->supportsTiles() ? tilesOf(regions[i], options_.tileSize)
+        tiles[i] = node->supportsTiles() ? tilesOf(regions[i], options_.tileSize, node->tilesAreRows())
                                          : std::vector<Box>{regions[i]};
         hits[i].resize(tiles[i].size());
         Box misses;

@@ -46,9 +46,9 @@ public:
     Image compute(const RenderContext& ctx, const Box& region,
                   std::span<const Image* const> inputs) const override;
 
-    // Every compute() opens the file and reads whole rows, so tiling would
-    // repeat that work per tile. TODO: allow tiles once there's a file cache.
-    bool supportsTiles() const override { return false; }
+    // Files are read a whole row at a time, so tiles are bands of rows: the
+    // engine reads them in parallel, decoding and converting each row once.
+    bool tilesAreRows() const override { return true; }
 
     // The file's size and modification time, so cached tiles are dropped
     // when the file on disk changes; and the color config.

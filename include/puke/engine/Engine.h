@@ -35,8 +35,9 @@ struct RenderStats {
     long long tilesFromCache = 0;  // tiles reused instead of computed
 };
 
-// Splits `region` along the tile grid, row by row, top to bottom.
-std::vector<Box> tilesOf(const Box& region, int tileSize);
+// Splits `region` along the tile grid, row by row, top to bottom. With
+// `fullRows`, each tile is a band of the grid's rows across the whole region.
+std::vector<Box> tilesOf(const Box& region, int tileSize, bool fullRows = false);
 
 // Evaluates node graphs, pull-based and region-driven.
 //
@@ -53,9 +54,10 @@ std::vector<Box> tilesOf(const Box& region, int tileSize);
 //
 // Threading: nodes are computed one at a time, in order. Each node's region
 // is split into tiles (see EngineOptions::tileSize) and its tiles run in
-// parallel on the engine's thread pool. Nodes that opt out of tiling
-// (Node::supportsTiles) get their whole region in one call. Results are
-// identical for any thread count or tile size.
+// parallel on the engine's thread pool. Nodes that read whole rows can ask
+// for bands of rows instead (Node::tilesAreRows); nodes that opt out of
+// tiling (Node::supportsTiles) get their whole region in one call. Results
+// are identical for any thread count or tile size.
 //
 // Caching (when EngineOptions::cacheBytes > 0): every tile computed is kept
 // in a memory-bounded LRU cache, keyed by a hash of the node (its id, type,
