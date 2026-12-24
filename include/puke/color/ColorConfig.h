@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,6 +51,17 @@ public:
     std::string resolve(const std::string& name) const;
     // The working space: what the "scene_linear" role points at.
     std::string workingSpace() const;
+
+    // Primaries and white point, as in an EXR's chromaticities attribute:
+    // x and y for red, green, blue, then white.
+    using Chromaticities = std::array<float, 8>;
+    // The chromaticities of `name` (resolving roles), if it's one of the
+    // linear color spaces puke knows by name (Linear Rec.709 (sRGB),
+    // ACEScg, ACES2065-1, Linear P3-D65, Linear Rec.2020).
+    std::optional<Chromaticities> chromaticities(const std::string& name) const;
+    // The color space in this config with chromaticities `xy` (to within
+    // 0.002), if puke knows one and the config has it.
+    std::optional<std::string> colorSpaceWithChromaticities(const Chromaticities& xy) const;
 
     // Displays and their views, for viewers (OCIO's display/view model).
     std::vector<std::string> displays() const;

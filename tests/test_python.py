@@ -447,6 +447,20 @@ class ProjectTests(TempDirTest):
             g.float_colorspace = ""
         self.assertEqual(g.float_colorspace, "ACEScg")
 
+    def test_auto_colorspace(self):
+        # Write tags EXRs with the project's float color space; Read's auto finds it.
+        g = puke.Graph()
+        g.float_colorspace = "ACEScg"
+        c = g.create("Constant", format="custom", size=(4, 4))
+        w = g.create("Write", file=os.path.join(self.dir, "tagged.exr"))
+        g.connect(c, w)
+        w.execute(puke.Engine())
+        r = puke.Graph().create("Read", file=os.path.join(self.dir, "tagged.exr"))
+        self.assertEqual(r.auto_colorspace(), {"colorspace": "ACEScg", "reason": "the file's chromaticities"})
+        r["colorspace"] = "ACEScg"
+        self.assertIsNone(r.auto_colorspace())
+        self.assertIsNone(c.auto_colorspace())
+
     def test_format(self):
         # Renders use the node's graph's project format.
         g = puke.Graph()

@@ -158,6 +158,10 @@ async def main():
         # Looking: numbers, then a picture.
         info = data(await call("image_info", node="Comp", frame=1002))
         check(info["display_window"] == [0, 0, 64, 36] and info["channels"][:3] == ["R", "G", "B"], f"info {info}")
+        check("auto_colorspace" not in info, "only Reads say what auto chose")
+        info = data(await call("image_info", node="Plate", frame=1002))
+        check(info.get("auto_colorspace") == {"colorspace": "Linear Rec.709 (sRGB)", "reason": "the file's chromaticities"},
+              f"what a Read's auto chose: {info}")
         stats = data(await call("pixel_stats", node="Brighter", frame=1002))["channels"]
         check(abs(stats["R"]["mean"] - 0.4) < 1e-4 and stats["R"]["nonfinite"] == 0, f"stats {stats['R']}")
         one = data(await call("pixel_stats", node="Comp", frame=1003, region=[5, 5, 6, 6]))["channels"]

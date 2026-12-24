@@ -169,6 +169,11 @@ screen plate.
   linear Rec.709 by default, as Peter decided. The Read shows what auto
   chose and why. Write's auto writes float files in the same space, so
   files round-trip.
+- Done: **color tags in EXRs**. Write tags the EXRs it writes with their
+  color space's chromaticities (linear spaces only), so other software and
+  Read's auto read them in the right space. Read also knows Linear P3-D65
+  and Linear Rec.2020, when the OCIO config has them. The MCP server's
+  `image_info` says what a Read's auto chose.
 
 ### Later
 - Camera tracker: solve a moving camera from a plate (2D feature
@@ -228,11 +233,10 @@ Smaller items already marked in the code:
 - **Project files**: relative paths in Read and Write resolve against the
   working directory, not the project file's folder, so a project should be
   rendered from the folder its paths assume (`Project.h`).
-- **Color tags**: Write doesn't tag the EXRs it writes with
-  chromaticities, so a project set to ACEScg writes files other software
-  will take as Rec.709. Read only recognizes three sets of primaries
-  (others, such as P3, fall back to the project's default), and the MCP
-  server doesn't report what a Read's auto chose.
+- **Color tags**: only EXRs are tagged. The built-in config has no P3 or
+  Rec.2020 color spaces, so files tagged with those primaries fall back to
+  the project's default unless `$OCIO` is a config that has them
+  (`ColorConfig.cpp`).
 - **Cancelling**: takes about one tile's work, as only the engine and
   OFX plugins (through `abort()`) check; built-in nodes don't check within
   a tile. `puke_render` and Python renders can't be cancelled yet (Ctrl+C

@@ -1,8 +1,11 @@
 // Tests for Read and Write. Run from the build directory (ctest does this).
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <optional>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -542,8 +545,9 @@ static void testAutoColorSpace() {
     check("rec709.exr", acescgDefault, "Linear Rec.709 (sRGB)", "chromaticities");
     check("acescg.exr", {}, "ACEScg", "chromaticities");
     check("ap0.exr", {}, "ACES2065-1", "chromaticities");
-    // Primaries puke doesn't know (P3): the default, saying so.
-    check("p3.exr", {}, "Linear Rec.709 (sRGB)", "aren't ones puke knows");
+    // Primaries the config has no color space for (the built-in one has no
+    // P3): the default, saying so.
+    check("p3.exr", {}, "Linear Rec.709 (sRGB)", "no color space for");
 
     // Not auto, or nothing read: nothing to say.
     read.setParam("file", tmp("untagged.exr"));
@@ -568,6 +572,60 @@ static void testAutoColorSpace() {
     read.setParam("file", tmp("int.tif"));
     const auto chosen = read.autoColorSpace({});
     CHECK(chosen && chosen->colorspace == "matte_paint");
+}
+
+// The chromaticities attribute of a file, if it has one.
+static std::optional<std::array<float, 8>> fileChromaticities(const std::string& path) {
+    auto in = OIIO::ImageInput::open(path);
+    if (!in) return std::nullopt;
+    const auto* attr = in->spec().find_attribute("chromaticities", OIIO::TypeDesc(OIIO::TypeDesc::FLOAT, 8));
+    if (!attr) return std::nullopt;
+    std::array<float, 8> xy;
+    std::memcpy(xy.data(), attr->data(), sizeof(xy));
+    return xy;
+}
+
+static void testWriteChromaticities() {
+    Graph g;
+    auto& src = g.create<SourceNode>("Src", Box{0, 0, 4, 4}, ChannelList{"R", "G", "B", "A"},
+                                     [](int x, int, int c) { return c == 3 ? 1.0f : 0.2f * x + 0.1f * c; });
+    auto& write = g.create<WriteNode>("Write1");
+    g.connect(src, write, 0);
+    auto& read = g.create<ReadNode>("Read1");
+    const Box box{0, 0, 4, 4};
+    const Image original = g_engine.render(src, {}, box);
+    RenderContext acescgDefault;
+    acescgDefault.floatColorSpace = "ACEScg";
+
+    // Written with the project's float color space, and tagged with it.
+    auto written = [&](const std::string& name, const RenderContext& ctx) {
+        write.setParam("file", tmp("tags/" + name));
+        write.execute(g_engine, ctx);
+        return fileChromaticities(tmp("tags/" + name));
+    };
+    CHECK(written("rec709.exr", {}) == test::kRec709Chromaticities);
+    CHECK(written("acescg.exr", acescgDefault) == test::kAcesCgChromaticities);
+    // Read's auto goes by the tag, whatever its own project's default.
+    read.setParam("file", tmp("tags/acescg.exr"));
+    CHECK(read.autoColorSpace({}) && read.autoColorSpace({})->colorspace == "ACEScg");
+    CHECK(maxDiff(g_engine.render(read, {}, box), original) < 1e-3f);  // half
+
+    // A chosen color space, or a role, tags with its primaries.
+    write.setParam("colorspace", std::string("ACES2065-1"));
+    CHECK(written("ap0.exr", {}) ==
+          (std::array<float, 8>{0.7347f, 0.2653f, 0.0f, 1.0f, 0.0001f, -0.077f, 0.32168f, 0.33767f}));
+    write.setParam("colorspace", std::string("scene_linear"));
+    CHECK(written("role.exr", {}) == test::kAcesCgChromaticities);
+    // Not linear (log, display, raw data): no tag, as primaries alone would
+    // tell a reader the wrong thing.
+    for (const char* cs : {"ACEScct", "sRGB - Texture", "Raw"}) {
+        write.setParam("colorspace", std::string(cs));
+        CHECK(!written("untagged.exr", {}));
+    }
+    // Not EXR: no tag.
+    write.clearParam("colorspace");
+    write.setParam("datatype", std::string("float"));
+    CHECK(!written("float.tif", {}));
 }
 
 static void testWriteFromSnapshot() {
@@ -619,6 +677,7 @@ int main() {
         testCacheSeesFileChanges();
         testColorSpaces();
         testAutoColorSpace();
+        testWriteChromaticities();
         testWriteFromSnapshot();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());

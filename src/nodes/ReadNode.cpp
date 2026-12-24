@@ -47,18 +47,6 @@ ImageInfo infoFromSpec(const OIIO::ImageSpec& s) {
     return info;
 }
 
-// Primaries and white point (xy for red, green, blue, white), as in an EXR's
-// chromaticities attribute, for the color spaces "auto" can recognize.
-struct KnownPrimaries {
-    const char* colorspace;
-    float xy[8];
-};
-constexpr KnownPrimaries kKnownPrimaries[] = {
-    {"Linear Rec.709 (sRGB)", {0.64f, 0.33f, 0.30f, 0.60f, 0.15f, 0.06f, 0.3127f, 0.3290f}},
-    {"ACEScg", {0.713f, 0.293f, 0.165f, 0.830f, 0.128f, 0.044f, 0.32168f, 0.33767f}},
-    {"ACES2065-1", {0.7347f, 0.2653f, 0.0f, 1.0f, 0.0001f, -0.077f, 0.32168f, 0.33767f}},
-};
-
 // What "auto" means for a file: float files by their chromaticities, or
 // the project's default when they have none (or ones not known here);
 // integer files are display-referred, so sRGB.
@@ -66,13 +54,10 @@ ReadNode::AutoColorSpace chooseAuto(const OIIO::ImageSpec& spec, const std::stri
     if (!spec.format.is_floating_point()) return {"matte_paint", "an integer file, so sRGB"};
     const auto* chroma = spec.find_attribute("chromaticities", OIIO::TypeDesc(OIIO::TypeDesc::FLOAT, 8));
     if (!chroma) return {floatDefault, "the file doesn't say, so the project's default for float files"};
-    const float* xy = static_cast<const float*>(chroma->data());
-    for (const auto& known : kKnownPrimaries) {
-        bool same = true;
-        for (int i = 0; i < 8; ++i) same = same && std::fabs(xy[i] - known.xy[i]) < 0.002f;
-        if (same && ColorConfig::current()->has(known.colorspace)) return {known.colorspace, "the file's chromaticities"};
-    }
-    return {floatDefault, "the file's chromaticities aren't ones puke knows, so the project's default for float files"};
+    ColorConfig::Chromaticities xy;
+    std::memcpy(xy.data(), chroma->data(), sizeof(xy));
+    if (auto known = ColorConfig::current()->colorSpaceWithChromaticities(xy)) return {*known, "the file's chromaticities"};
+    return {floatDefault, "puke has no color space for the file's chromaticities, so the project's default for float files"};
 }
 
 }  // namespace
