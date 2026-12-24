@@ -188,6 +188,17 @@ int main(int argc, char** argv) {
         puke::Node& xf = doc.createNode("Transform", {0, 180}, &grade);
         CHECK((std::get<puke::Vec2>(xf.params().at("center")) == puke::Vec2{80, 45}));
 
+        // --- A FrameHold holds the frame the user is on (undone after).
+        {
+            const int was = doc.frame();
+            doc.setFrame(7);
+            puke::Node& hold = doc.createNode("FrameHold", {200, 180}, &grade);
+            CHECK(hold.hasParam("frame") && hold.numberParam("frame", 0) == 7);
+            doc.undoStack().undo();
+            CHECK(!doc.graph().find("FrameHold1"));
+            doc.setFrame(was);
+        }
+
         // --- The Tab search creates a node connected to the selection.
         doc.setSelected(&xf);
         w.graphView().setFocus();

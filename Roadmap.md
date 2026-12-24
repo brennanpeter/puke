@@ -122,11 +122,15 @@ Key decisions:
 - [x] **Other frames**: a node can read its inputs at other frames than
   the one rendering (`Node::inputFrames`, `Node::inputAt`), each rendered
   by the engine just before the node computes, and its own parameters at
-  any frame (`Node::paramAt`). Cache keys cover the inputs at those
+  any frame (`Node::paramAt`); its computeInfo sees the inputs' infos at
+  those frames (`Node::inputInfoAt`). Cache keys cover the inputs at those
   frames. OFX plugins get it as temporal clip access
   (kOfxImageEffectActionGetFramesNeeded, clipGetImage at any time asked
   for), with paramGetValueAtTime at any time and the project's frame
   range as their clips'.
+- [x] **Time nodes**: TimeOffset (shows its input `offset` frames later),
+  FrameHold (one frame on every frame; puke_gui starts it on the current
+  frame) and FrameBlend (averages frames f - before to f + after).
 - [x] **OFX 1.5 Draw suite**: overlays a plugin gives as OverlayInteractV2
   draw with the Draw suite (lines, shapes, text) onto a QPainter, so they
   show without OpenGL; puke prefers them to a plugin's OpenGL overlay.

@@ -9,6 +9,7 @@
 #include "puke/nodes/DespillNode.h"
 #include "puke/nodes/KeyerNode.h"
 #include "puke/nodes/ShuffleNode.h"
+#include "puke/nodes/TimeNodes.h"
 #include "puke/nodes/ReformatNode.h"
 #include "puke/nodes/RotoNode.h"
 #include "puke/nodes/PremultNode.h"
@@ -40,6 +41,8 @@ const std::map<std::string, Factory>& registry() {
         {"Constant", make<ConstantNode>()},
         {"Crop", make<CropNode>()},
         {"Despill", make<DespillNode>()},
+        {"FrameBlend", make<FrameBlendNode>()},
+        {"FrameHold", make<FrameHoldNode>()},
         {"Grade", make<GradeNode>()},
         {"Keyer", make<KeyerNode>()},
         {"Merge", make<MergeNode>()},
@@ -48,6 +51,7 @@ const std::map<std::string, Factory>& registry() {
         {"Reformat", make<ReformatNode>()},
         {"Roto", make<RotoNode>()},
         {"Shuffle", make<ShuffleNode>()},
+        {"TimeOffset", make<TimeOffsetNode>()},
         {"Transform", make<TransformNode>()},
         {"Unpremult", make<UnpremultNode>()},
         {"Write", make<WriteNode>()},

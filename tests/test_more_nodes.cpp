@@ -1,4 +1,5 @@
-// Crop, Reformat, Shuffle, Premult/Unpremult, Blur, Keyer and Despill.
+// Crop, Reformat, Shuffle, Premult/Unpremult, Blur, Keyer, Despill and the
+// time nodes (TimeOffset, FrameHold, FrameBlend).
 
 #include <algorithm>
 #include <cmath>
@@ -442,6 +443,166 @@ static void testKeyThenDespill() {
         for (int c = 0; c < 4; ++c) CHECK_NEAR(a.pixel(x, 1)[c], b.pixel(x, 1)[c]);
 }
 
+namespace {
+
+// A clip whose every frame looks different: frame f is f wide (and 4 high)
+// and every pixel is f + c/10 in channel c. Frames from 7 on have no alpha.
+class FrameSource : public Node {
+public:
+    using Node::Node;
+    const char* typeName() const override { return "FrameSource"; }
+    static ChannelList channelsAt(double f) { return f < 7 ? ChannelList{"R", "G", "B", "A"} : ChannelList{"R", "G", "B"}; }
+    ImageInfo computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const>) const override {
+        return {Box{0, 0, static_cast<int>(ctx.frame), 4}, Box{0, 0, 20, 4}, channelsAt(ctx.frame)};
+    }
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const>) const override {
+        Image out(region, channelsAt(ctx.frame));
+        for (int y = region.y0; y < region.y1; ++y)
+            for (int x = region.x0; x < region.x1; ++x)
+                for (int c = 0; c < out.numChannels(); ++c)
+                    out.pixel(x, y)[c] = static_cast<float>(ctx.frame) + c / 10.0f;
+        return out;
+    }
+};
+
+RenderContext frameCtx(double frame) {
+    RenderContext ctx;
+    ctx.frame = frame;
+    ctx.format = {20, 4};
+    return ctx;
+}
+
+bool near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
+
+}  // namespace
+
+static void testTimeOffset() {
+    Graph g;
+    auto& src = g.create<FrameSource>("Src");
+    Node& off = add(g, "TimeOffset", "TimeOffset1");
+    g.connect(src, off, 0);
+    Engine e;
+
+    // No offset: the input as it is.
+    CHECK((e.info(off, frameCtx(5)).dataWindow == Box{0, 0, 5, 4}));
+    CHECK(near(renderChecked(off, frameCtx(5)).at(2, 1, 0), 5.0f));
+
+    // Delayed by 2: frame 5 is the input's frame 3, data window and all.
+    off.setParam("offset", 2);
+    ImageInfo info = e.info(off, frameCtx(5));
+    CHECK((info.dataWindow == Box{0, 0, 3, 4}) && info.channels.size() == 4);
+    Image img = renderChecked(off, frameCtx(5));
+    CHECK((img.region() == Box{0, 0, 3, 4}) && near(img.at(2, 3, 0), 3.0f) && near(img.at(1, 0, 3), 3.3f));
+
+    // Earlier: frame 5 shows frame 8, with its channels (no alpha).
+    off.setParam("offset", -3);
+    info = e.info(off, frameCtx(5));
+    CHECK((info.dataWindow == Box{0, 0, 8, 4}) && info.channels.size() == 3);
+    CHECK(near(renderChecked(off, frameCtx(5)).at(7, 0, 2), 8.2f));
+
+    // Animated: the offset at the frame rendering.
+    Curve c;
+    c.setKey(1, 0.0);
+    c.setKey(11, 10.0);
+    off.setCurve("offset", c);  // 4 at frame 5: shows frame 1
+    CHECK(near(renderChecked(off, frameCtx(5)).at(0, 0, 0), 1.0f));
+
+    // Cached like any other node: the same render again is all cache hits.
+    off.setParam("offset", 2);
+    Engine cached({.cacheBytes = 1 << 20});
+    const Image before = cached.render(off, frameCtx(5), {0, 0, 3, 4});
+    CHECK(near(cached.render(off, frameCtx(5), {0, 0, 3, 4}).at(0, 0, 0), before.at(0, 0, 0)) &&
+          cached.lastStats().tilesFromCache == 1);
+}
+
+static void testFrameHold() {
+    Graph g;
+    auto& src = g.create<FrameSource>("Src");
+    Node& hold = add(g, "FrameHold", "FrameHold1");
+    g.connect(src, hold, 0);
+    hold.setParam("frame", 4);
+    Engine e;
+    for (double f : {1.0, 4.0, 9.0, 120.0}) {
+        const ImageInfo info = e.info(hold, frameCtx(f));
+        const Image img = renderChecked(hold, frameCtx(f));
+        CHECK((info.dataWindow == Box{0, 0, 4, 4}) && near(img.at(3, 2, 0), 4.0f) && near(img.at(0, 0, 3), 4.3f));
+    }
+    // Default: frame 1.
+    hold.clearParam("frame");
+    CHECK(near(renderChecked(hold, frameCtx(6)).at(0, 0, 1), 1.1f));
+}
+
+static void testFrameBlend() {
+    Graph g;
+    auto& src = g.create<FrameSource>("Src");
+    Node& blend = add(g, "FrameBlend", "FrameBlend1");
+    g.connect(src, blend, 0);
+    Engine e;
+
+    // Default: frames 4, 5 and 6 averaged. Frame 6 is widest, so the data
+    // window covers it; where only some frames have pixels, the others add
+    // zero.
+    ImageInfo info = e.info(blend, frameCtx(5));
+    CHECK((info.dataWindow == Box{0, 0, 6, 4}) && info.channels.size() == 4);
+    Image img = renderChecked(blend, frameCtx(5));
+    CHECK(near(img.at(0, 0, 0), 5.0f) && near(img.at(0, 0, 3), 5.3f));
+    CHECK(near(img.at(4, 0, 0), (5 + 6) / 3.0f));  // frame 4 is only 4 wide
+    CHECK(near(img.at(5, 0, 0), 6 / 3.0f));
+
+    // Before only, and a frame without alpha: frame 7 has none, so the
+    // blend's alpha (frame 7's channels: none) isn't there either; at frame
+    // 6 (frames 5..7, frame 6's channels), frame 7 adds no alpha.
+    blend.setParam("after", 0);
+    blend.setParam("before", 2);
+    info = e.info(blend, frameCtx(7));
+    CHECK((info.dataWindow == Box{0, 0, 7, 4}) && info.channels.size() == 3);
+    CHECK(near(renderChecked(blend, frameCtx(7)).at(0, 0, 1), (5 + 6 + 7) / 3.0f + 0.1f));
+    blend.setParam("before", 1);
+    blend.setParam("after", 1);
+    img = renderChecked(blend, frameCtx(6));
+    CHECK(img.numChannels() == 4 && near(img.at(0, 0, 3), (5.3f + 6.3f) / 3.0f));
+
+    // None either side: the input.
+    blend.setParam("before", 0);
+    blend.setParam("after", 0);
+    CHECK(near(renderChecked(blend, frameCtx(5)).at(1, 1, 2), 5.2f));
+
+    // Bad ranges are refused with a message.
+    blend.setParam("before", -1);
+    bool threw = false;
+    try {
+        e.info(blend, frameCtx(5));
+    } catch (const Error& ex) {
+        threw = std::string(ex.what()).find("negative") != std::string::npos;
+    }
+    CHECK(threw);
+    blend.setParam("before", 600);
+    blend.setParam("after", 600);
+    threw = false;
+    try {
+        e.render(blend, frameCtx(5), {0, 0, 4, 4});
+    } catch (const Error& ex) {
+        threw = std::string(ex.what()).find("at most 1000") != std::string::npos;
+    }
+    CHECK(threw);
+}
+
+// Time nodes downstream of each other: a hold of a blend of an offset.
+static void testTimeNodesChained() {
+    Graph g;
+    auto& src = g.create<FrameSource>("Src");
+    Node& off = add(g, "TimeOffset", "TimeOffset1");
+    Node& blend = add(g, "FrameBlend", "FrameBlend1");
+    Node& hold = add(g, "FrameHold", "FrameHold1");
+    g.connect(src, off, 0);
+    g.connect(off, blend, 0);
+    g.connect(blend, hold, 0);
+    off.setParam("offset", -1);  // blend at 4: offset at 3, 4, 5 = source 4, 5, 6
+    hold.setParam("frame", 4);
+    const Image img = renderChecked(hold, frameCtx(10));
+    CHECK((img.region() == Box{0, 0, 6, 4}) && near(img.at(0, 0, 0), 5.0f) && near(img.at(5, 0, 0), 2.0f));
+}
+
 int main() {
     try {
         testCrop();
@@ -453,6 +614,10 @@ int main() {
         testKeyer();
         testDespill();
         testKeyThenDespill();
+        testTimeOffset();
+        testFrameHold();
+        testFrameBlend();
+        testTimeNodesChained();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

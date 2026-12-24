@@ -86,7 +86,8 @@ struct ParamSpec {
 };
 
 // An input's image at a frame other than the one rendering, which the node
-// asked for with Node::inputFrames(). The engine binds these for compute().
+// asked for with Node::inputFrames(). The engine binds these for compute(),
+// and for computeInfo() with the info alone (no image yet).
 struct InputAtFrame {
     int index = 0;
     double frame = 0;
@@ -104,8 +105,8 @@ class Node;
 // It also binds the node's inputs' infos for inputRegion() and compute(),
 // which can read them with Node::inputInfo() (a Reformat needs its input's
 // display window to know how much it scales); the snapshot's curves, for
-// Node::paramAt(); and, for compute(), its inputs at other frames, for
-// Node::inputAt().
+// Node::paramAt(); and its inputs at other frames, for Node::inputAt() (in
+// compute()) and Node::inputInfoAt() (in computeInfo() and compute()).
 class ParamScope {
 public:
     ParamScope(const Node& node, const ParamMap& params, std::span<const ImageInfo* const> inputInfos = {},
@@ -262,6 +263,9 @@ public:
     // image covers at least the input region (inputRegion()) clipped to its
     // data window at that frame, which inputInfoAt() gives.
     const Image* inputAt(int index, double frame) const;
+    // Its info at that frame: inside computeInfo() as well as compute(), so
+    // a node showing another frame (a time offset) can take its data window
+    // from there. nullptr like inputAt().
     const ImageInfo* inputInfoAt(int index, double frame) const;
 
     // --- evaluation hooks (called by Engine) ---
