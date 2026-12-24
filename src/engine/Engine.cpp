@@ -151,6 +151,35 @@ ImageInfo Engine::info(const Snapshot& snapshot, const RenderContext& ctx) {
     return computeInfos(snapshot.at(ctx.frame), ctx).back();
 }
 
+namespace {
+constexpr std::size_t kMaxSpare = 4;  // a node's inputs and output, and some
+}  // namespace
+
+std::vector<float> Engine::takeStorage(std::size_t floats) {
+    // The smallest spare buffer big enough, so big ones stay for big images.
+    auto best = spare_.end();
+    for (auto it = spare_.begin(); it != spare_.end(); ++it)
+        if (it->capacity() >= floats && (best == spare_.end() || it->capacity() < best->capacity())) best = it;
+    if (best == spare_.end()) return {};
+    std::vector<float> out = std::move(*best);
+    spare_.erase(best);
+    return out;
+}
+
+void Engine::recycle(Image& image) {
+    std::vector<float> storage = image.releaseStorage();
+    if (storage.capacity() == 0) return;
+    if (spare_.size() >= kMaxSpare) {
+        // Keep the biggest ones.
+        auto smallest = std::min_element(spare_.begin(), spare_.end(),
+                                         [](const auto& a, const auto& b) { return a.capacity() < b.capacity(); });
+        if (smallest->capacity() >= storage.capacity()) return;
+        *smallest = std::move(storage);
+        return;
+    }
+    spare_.push_back(std::move(storage));
+}
+
 std::uint64_t Engine::renderKey(const Snapshot& snapshot, const RenderContext& ctx) {
     checkScale(ctx);
     return computeHashes(snapshot.at(ctx.frame), ctx).back();
@@ -256,7 +285,8 @@ Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const B
                 images[i] = computeTile(nodeRegion);  // nothing to share or assemble
             } else {
                 // Tiles cover disjoint pixels, so threads can paste without locking.
-                Image out(nodeRegion, infos[i].channels);
+                const std::size_t floats = static_cast<std::size_t>(nodeRegion.area()) * infos[i].channels.size();
+                Image out(nodeRegion, infos[i].channels, takeStorage(floats));
                 pool_->parallelFor(nodeTiles.size(), [&](std::size_t t) {
                     if (const auto& hit = hits[i][t]) {
                         paste(out, *hit);
@@ -279,7 +309,7 @@ Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const B
         }
 
         for (int k : e.inputs)
-            if (k >= 0 && --usesLeft[k] == 0) images[k] = Image{};
+            if (k >= 0 && --usesLeft[k] == 0) recycle(images[k]);
     }
     // The output was clipped to its data window; give the caller exactly what
     // they asked for, zero-padded.

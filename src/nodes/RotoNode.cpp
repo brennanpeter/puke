@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
+#include "Rows.h"
 #include "Specs.h"
 
 namespace puke {
@@ -13,12 +15,15 @@ struct Edge {
     double x0, y0, x1, y1;
 };
 
-double segmentDistance(const Edge& e, double px, double py) {
+// Squared distance from (px, py) to the segment: callers take the nearest
+// and one square root of that, not one per edge.
+double segmentDistance2(const Edge& e, double px, double py) {
     const double dx = e.x1 - e.x0, dy = e.y1 - e.y0;
     const double len2 = dx * dx + dy * dy;
     double t = len2 > 0 ? ((px - e.x0) * dx + (py - e.y0) * dy) / len2 : 0;
     t = std::clamp(t, 0.0, 1.0);
-    return std::hypot(px - (e.x0 + t * dx), py - (e.y0 + t * dy));
+    const double ex = px - (e.x0 + t * dx), ey = py - (e.y0 + t * dy);
+    return ex * ex + ey * ey;
 }
 
 }  // namespace
@@ -47,9 +52,14 @@ std::vector<float> rasterize(const std::vector<std::vector<Path::Point>>& polygo
             near.push_back(&e);
 
     std::vector<std::pair<double, int>> crossings;
+    std::vector<const Edge*> nearRow;
     const int w = region.width();
     for (int y = region.y0; y < region.y1; ++y) {
         const double cy = y + 0.5;
+        // Of those, the ones within reach of this row.
+        nearRow.clear();
+        for (const Edge* e : near)
+            if (std::max(e->y0, e->y1) >= cy - reach && std::min(e->y0, e->y1) <= cy + reach) nearRow.push_back(e);
         // Where the edges cross this row's centre line, and which way.
         crossings.clear();
         for (const Edge& e : edges) {
@@ -67,8 +77,11 @@ std::vector<float> rasterize(const std::vector<std::vector<Path::Point>>& polygo
             const double cx = x + 0.5;
             while (next < crossings.size() && crossings[next].first <= cx) winding += crossings[next++].second;
             const bool inside = winding != 0;
-            double d = reach;  // only distances below this change anything
-            for (const Edge* e : near) d = std::min(d, segmentDistance(*e, cx, cy));
+            double d2 = reach * reach;  // only distances below reach change anything
+            for (const Edge* e : nearRow)
+                if (std::max(e->x0, e->x1) >= cx - reach && std::min(e->x0, e->x1) <= cx + reach)
+                    d2 = std::min(d2, segmentDistance2(*e, cx, cy));
+            const double d = std::sqrt(d2);
             const double s = inside ? -d : d;
             const double t = std::clamp((s + 0.5) / (feather + 1), 0.0, 1.0);
             row[x - region.x0] = static_cast<float>(1 - t * t * (3 - 2 * t));  // smoothstep falloff
@@ -146,15 +159,20 @@ Image RotoNode::compute(const RenderContext& ctx, const Box& region, std::span<c
     if (bg)
         for (int c = 0; c < n; ++c) fromBg[c] = bg->channelIndex(channels[c]);
 
+    std::optional<RowReader> rows;
+    if (bg) rows.emplace(*bg, region.x0, region.x1);
+    const int nb = bg ? bg->numChannels() : 0;
     std::size_t i = 0;
     for (int y = region.y0; y < region.y1; ++y) {
         float* px = out.pixel(region.x0, y);
+        const float* under0 = rows ? rows->row(y) : nullptr;
         for (int x = region.x0; x < region.x1; ++x, px += n, ++i) {
             // In rgba mode the color's alpha scales the matte, so the RGB
             // stays premultiplied.
             const float a = rgba ? m[i] * static_cast<float>(color[3]) : m[i];
+            const float* bgPx = under0 ? under0 + static_cast<std::size_t>(x - region.x0) * nb : nullptr;
             for (int c = 0; c < n; ++c) {
-                const float under = fromBg[c] >= 0 ? bg->at(x, y, fromBg[c]) : 0.0f;
+                const float under = fromBg[c] >= 0 ? bgPx[fromBg[c]] : 0.0f;
                 if (c == 3) px[c] = a + under * (1 - a);  // alpha: over, in both modes
                 else if (rgba && c < 3) px[c] = static_cast<float>(color[c]) * a + under * (1 - a);
                 else px[c] = under;

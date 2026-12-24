@@ -117,6 +117,14 @@ private:
     std::unique_ptr<ThreadPool> pool_;
     std::unique_ptr<TileCache> cache_;  // null when caching is off
     RenderStats stats_;
+    // Pixel storage of images a render is done with, reused for the next
+    // ones. A whole-frame image is tens of megabytes, and the system's
+    // allocator hands blocks that big back to the OS when freed: allocating
+    // one per node per render then costs more, in page faults, than most
+    // nodes' own work. A few are kept (kMaxSpare in Engine.cpp).
+    std::vector<std::vector<float>> spare_;
+    std::vector<float> takeStorage(std::size_t floats);
+    void recycle(Image& image);
 };
 
 }  // namespace puke
