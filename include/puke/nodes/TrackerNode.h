@@ -32,9 +32,7 @@ namespace puke {
 //                                       where it is on the reference frame;
 //                                       match-move: moved as the feature moves
 //                                       from there
-//   reference_frame  (int, 1)           the frame where the input isn't moved.
-//                                       puke_gui sets it to the current frame
-//                                       when it creates the node.
+//   reference_frame  (int, 1)           the frame where the input isn't moved
 class TrackerNode : public Node {
 public:
     std::string description() const override {
