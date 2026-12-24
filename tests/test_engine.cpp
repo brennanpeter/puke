@@ -1129,6 +1129,30 @@ static void testOtherFrames() {
         CHECK_THROWS(Engine().render(greedy, atFrame(1), kFormat), "Greedy: asks for 1001 frames of input 0; at most 1000");
         CHECK_THROWS(Engine().render(bad, atFrame(1), kFormat), "Bad: asks for input 0 at a frame that isn't a number");
     }
+
+    // Frames where the input has the same cache key are rendered once (a
+    // still under a motion blur); frames where it changes, once each. With
+    // no tile cache too.
+    {
+        class Still : public ConstantNode {
+        public:
+            using ConstantNode::ConstantNode;
+            bool dependsOnFrame() const override { return false; }
+        };
+        Graph g;
+        auto& still = g.create<Still>("Still", 2.0f, kFormat);
+        auto& moving = g.create<ConstantNode>("Moving", 0.0f, kFormat);
+        moving.setCurve("value", frameCurve());
+        auto& blurStill = g.create<FrameBlendNode>("BlurStill", std::vector<double>{-0.2, 0.1, 0.3});
+        auto& blurMoving = g.create<FrameBlendNode>("BlurMoving", std::vector<double>{-0.2, 0.1, 0.3});
+        g.connect(still, blurStill, 0);
+        g.connect(moving, blurMoving, 0);
+        Engine e(EngineOptions{.threads = 1, .tileSize = 64, .cacheBytes = 0});
+        CHECK(std::fabs(e.render(blurStill, atFrame(5), kFormat).at(3, 3, 0) - 2.0f) < 1e-6f);
+        CHECK(still.computeCalls == 1);
+        CHECK(std::fabs(e.render(blurMoving, atFrame(5), kFormat).at(3, 3, 0) - 5.0667f) < 1e-4f);
+        CHECK(moving.computeCalls == 3);
+    }
 }
 
 int main() {

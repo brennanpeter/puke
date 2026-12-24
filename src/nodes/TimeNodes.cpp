@@ -31,6 +31,40 @@ const Image& imageAt(const Node& node, const RenderContext& ctx, std::span<const
     return *image;
 }
 
+// The input's info over all of `frames`: the current frame's, with a data
+// window covering every frame's.
+ImageInfo unitedInfo(const Node& node, const RenderContext& ctx, std::span<const ImageInfo* const> inputs,
+                     const std::vector<double>& frames) {
+    ImageInfo info = *inputs[0];
+    for (double f : frames) info.dataWindow = info.dataWindow.unite(infoAt(node, ctx, inputs, f).dataWindow);
+    return info;
+}
+
+// The input averaged over `frames`, equally weighted, with the current
+// frame's channels; a channel a frame lacks counts as zero there.
+Image averageFrames(const Node& node, const RenderContext& ctx, const Box& region,
+                    std::span<const Image* const> inputs, const std::vector<double>& frames) {
+    const ChannelList& channels = inputs[0]->channels();
+    const int n = static_cast<int>(channels.size());
+    const float weight = 1.0f / static_cast<float>(frames.size());
+    Image out(region, channels);
+    std::vector<int> from(n);  // each output channel's index in the frame's image; -1 if it has none
+    for (double f : frames) {
+        const Image& src = imageAt(node, ctx, inputs, f);
+        for (int c = 0; c < n; ++c) from[c] = src.channelIndex(channels[c]);
+        const Box overlap = region.intersect(src.region());  // zero outside: adds nothing
+        const int sn = src.numChannels();
+        for (int y = overlap.y0; y < overlap.y1; ++y) {
+            const float* s = src.pixel(overlap.x0, y);
+            float* d = out.pixel(overlap.x0, y);
+            for (int x = overlap.x0; x < overlap.x1; ++x, s += sn, d += n)
+                for (int c = 0; c < n; ++c)
+                    if (from[c] >= 0) d[c] += s[from[c]] * weight;
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
 // --- TimeOffset
@@ -95,33 +129,56 @@ std::vector<double> FrameBlendNode::inputFrames(const RenderContext& ctx, int) c
 }
 
 ImageInfo FrameBlendNode::computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const {
-    ImageInfo info = *inputs[0];
-    for (double f : inputFrames(ctx, 0)) info.dataWindow = info.dataWindow.unite(infoAt(*this, ctx, inputs, f).dataWindow);
-    return info;
+    return unitedInfo(*this, ctx, inputs, inputFrames(ctx, 0));
 }
 
 Image FrameBlendNode::compute(const RenderContext& ctx, const Box& region,
                               std::span<const Image* const> inputs) const {
-    const std::vector<double> blended = inputFrames(ctx, 0);
-    const ChannelList& channels = inputs[0]->channels();
-    const int n = static_cast<int>(channels.size());
-    const float weight = 1.0f / static_cast<float>(blended.size());
-    Image out(region, channels);
-    std::vector<int> from(n);  // each output channel's index in the frame's image; -1 if it has none
-    for (double f : blended) {
-        const Image& src = imageAt(*this, ctx, inputs, f);
-        for (int c = 0; c < n; ++c) from[c] = src.channelIndex(channels[c]);
-        const Box overlap = region.intersect(src.region());  // zero outside: adds nothing
-        const int sn = src.numChannels();
-        for (int y = overlap.y0; y < overlap.y1; ++y) {
-            const float* s = src.pixel(overlap.x0, y);
-            float* d = out.pixel(overlap.x0, y);
-            for (int x = overlap.x0; x < overlap.x1; ++x, s += sn, d += n)
-                for (int c = 0; c < n; ++c)
-                    if (from[c] >= 0) d[c] += s[from[c]] * weight;
-        }
+    return averageFrames(*this, ctx, region, inputs, inputFrames(ctx, 0));
+}
+
+// --- TimeBlur
+
+std::vector<ParamSpec> TimeBlurNode::paramSpecs() const {
+    using namespace specs;
+    return {
+        make("samples", Kind::Int, 10, "Times averaged across the shutter; more is smoother and slower", 1, 50),
+        make("shutter", Kind::Double, 0.5, "How long the shutter is open, in frames", 0, 2),
+        choice("shutter_offset", {"centred", "start", "end"}, "centred",
+               "Where the shutter is open: centred on the frame, starting at it, or ending at it"),
+    };
+}
+
+std::vector<double> TimeBlurNode::inputFrames(const RenderContext& ctx, int) const {
+    const long long samples = frames(*this, "samples", 10);
+    if (samples < 1) throw Error(name() + ": samples must be at least 1");
+    if (samples > static_cast<long long>(kMaxInputFrames))
+        throw Error(name() + ": " + std::to_string(samples) + " samples; at most " + std::to_string(kMaxInputFrames));
+    const double shutter = numberParam("shutter", 0.5);
+    if (!(shutter >= 0)) throw Error(name() + ": shutter can't be negative");
+    const auto offset = param<std::string>("shutter_offset", "centred");
+    // Where the frame is in the shutter: 0 at its start, 1 at its end.
+    double at = 0.5;
+    if (offset == "start") at = 0;
+    else if (offset == "end") at = 1;
+    else if (offset != "centred")
+        throw Error(name() + ": shutter_offset must be centred, start or end, not '" + offset + "'");
+    // The middle of each of `samples` equal slices. Centred, an odd number
+    // of samples has one exactly on the frame.
+    std::vector<double> out;
+    for (long long i = 0; i < samples; ++i) {
+        const double t = ctx.frame + shutter * ((static_cast<double>(i) + 0.5) / static_cast<double>(samples) - at);
+        if (out.empty() || t != out.back()) out.push_back(t);  // a closed shutter: the frame, once
     }
     return out;
+}
+
+ImageInfo TimeBlurNode::computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const {
+    return unitedInfo(*this, ctx, inputs, inputFrames(ctx, 0));
+}
+
+Image TimeBlurNode::compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const {
+    return averageFrames(*this, ctx, region, inputs, inputFrames(ctx, 0));
 }
 
 }  // namespace puke

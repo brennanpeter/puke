@@ -349,18 +349,40 @@ Image Engine::renderSnapshot(const Snapshot& animated, const RenderContext& ctx,
             // Inputs at other frames: each a render of its own, of the part of
             // the graph above the input, at that frame. (One at a time, before
             // this node's tiles start, so it can use the thread pool too.)
+            // Frames where the input has the same cache key render the same,
+            // so they're rendered once: a plate under a TimeBlur, whose
+            // samples all fall on one file, costs one render, not one each.
             std::vector<Image> otherImages;
             std::vector<ImageInfo> otherInfos;
             otherImages.reserve(otherFrames[i].size());
             otherInfos.reserve(otherFrames[i].size());
+            struct Rendered {
+                int entry;
+                Box region;
+                std::uint64_t key;
+            };
+            std::vector<Rendered> rendered;  // what's in otherImages, in step
+            std::vector<std::size_t> imageOf;  // each other frame's image in otherImages
             for (const OtherFrame& f : otherFrames[i]) {
+                const Snapshot above = animated.upTo(f.entry);
+                const RenderContext at = atFrame(ctx, f.frame);
+                const std::uint64_t key = computeHashes(above, at).back();
+                const auto same = std::find_if(rendered.begin(), rendered.end(), [&](const Rendered& r) {
+                    return r.entry == f.entry && r.region == f.region && r.key == key;
+                });
+                if (same != rendered.end()) {
+                    imageOf.push_back(static_cast<std::size_t>(same - rendered.begin()));
+                    continue;
+                }
                 otherInfos.emplace_back();
-                otherImages.push_back(renderSnapshot(animated.upTo(f.entry), atFrame(ctx, f.frame), f.region,
-                                                     &otherInfos.back()));
+                otherImages.push_back(renderSnapshot(above, at, f.region, &otherInfos.back()));
+                rendered.push_back({f.entry, f.region, key});
+                imageOf.push_back(otherImages.size() - 1);
             }
             std::vector<InputAtFrame> others;
             for (std::size_t f = 0; f < otherFrames[i].size(); ++f)
-                others.push_back({otherFrames[i][f].index, otherFrames[i][f].frame, &otherImages[f], &otherInfos[f]});
+                others.push_back({otherFrames[i][f].index, otherFrames[i][f].frame, &otherImages[imageOf[f]],
+                                  &otherInfos[imageOf[f]]});
 
             // Runs compute() for one tile and checks it kept to the contract.
             auto computeTile = [&](const Box& tile) {

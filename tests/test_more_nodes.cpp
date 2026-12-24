@@ -1,5 +1,5 @@
 // Crop, Reformat, Shuffle, Premult/Unpremult, Blur, Keyer, Despill, the
-// time nodes (TimeOffset, FrameHold, FrameBlend) and Tracker.
+// time nodes (TimeOffset, FrameHold, FrameBlend, TimeBlur) and Tracker.
 
 #include <algorithm>
 #include <cmath>
@@ -589,6 +589,117 @@ static void testFrameBlend() {
     CHECK(threw);
 }
 
+namespace {
+
+// One bright pixel at (10, 2), on every frame.
+class Dot : public Node {
+public:
+    using Node::Node;
+    const char* typeName() const override { return "Dot"; }
+    bool dependsOnFrame() const override { return false; }
+    ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const>) const override {
+        return {Box{10, 2, 11, 3}, Box{0, 0, 100, 5}, {"R", "G", "B", "A"}};
+    }
+    Image compute(const RenderContext&, const Box& region, std::span<const Image* const>) const override {
+        Image out(region, {"R", "G", "B", "A"});
+        if (region.contains(10, 2))
+            for (int c = 0; c < 4; ++c) out.pixel(10, 2)[c] = 1;
+        return out;
+    }
+};
+
+}  // namespace
+
+static void testTimeBlur() {
+    Graph g;
+    auto& src = g.create<FrameSource>("Src");
+    Node& blur = add(g, "TimeBlur", "TimeBlur1");
+    g.connect(src, blur, 0);
+    Engine e;
+    auto times = [&](double frame) { return blur.inputFrames(frameCtx(frame), 0); };
+
+    // Default: 10 samples over half a frame, centred: 4.775, 4.825 ... 5.225.
+    std::vector<double> t = times(5);
+    CHECK(t.size() == 10 && std::fabs(t.front() - 4.775) < 1e-12 && std::fabs(t.back() - 5.225) < 1e-12);
+    // The source's value is its time, so the average is the frame. Its data
+    // window is the time's whole part wide: 4 before frame 5, 5 from it, so
+    // the output covers 5, and its last column only has the later half.
+    CHECK((e.info(blur, frameCtx(5)).dataWindow == Box{0, 0, 5, 4}));
+    Image img = renderChecked(blur, frameCtx(5));
+    CHECK(near(img.at(0, 0, 0), 5.0f) && near(img.at(0, 0, 3), 5.3f));
+    CHECK(near(img.at(4, 0, 0), (5.025f + 5.075f + 5.125f + 5.175f + 5.225f) / 10));
+
+    // Starting or ending at the frame.
+    blur.setParam("samples", 4);
+    blur.setParam("shutter", 1.0);
+    blur.setParam("shutter_offset", std::string("start"));
+    CHECK((times(5) == std::vector<double>{5.125, 5.375, 5.625, 5.875}));
+    CHECK(near(renderChecked(blur, frameCtx(5)).at(0, 0, 0), 5.5f));
+    blur.setParam("shutter_offset", std::string("end"));
+    CHECK((times(5) == std::vector<double>{4.125, 4.375, 4.625, 4.875}));
+    CHECK(near(renderChecked(blur, frameCtx(5)).at(0, 0, 0), 4.5f));
+    // Centred, an odd number of samples has one on the frame exactly.
+    blur.setParam("shutter_offset", std::string("centred"));
+    blur.setParam("samples", 5);
+    t = times(5);
+    CHECK(t.size() == 5 && t[2] == 5.0);
+    // A closed shutter: the frame itself, once.
+    blur.setParam("shutter", 0.0);
+    CHECK((times(5) == std::vector<double>{5.0}));
+    CHECK(near(renderChecked(blur, frameCtx(5)).at(1, 1, 2), 5.2f));
+
+    // Bad parameters are refused with a message.
+    auto refuses = [&](const char* key, ParamValue v, const std::string& message) {
+        const ParamValue before = blur.params().at(key);
+        blur.setParam(key, std::move(v));
+        bool threw = false;
+        try {
+            e.info(blur, frameCtx(5));
+        } catch (const Error& ex) {
+            threw = std::string(ex.what()).find(message) != std::string::npos;
+        }
+        blur.setParam(key, before);
+        return threw;
+    };
+    CHECK(refuses("samples", 0, "at least 1"));
+    CHECK(refuses("samples", 2000, "at most 1000"));
+    CHECK(refuses("shutter", -1.0, "can't be negative"));
+    CHECK(refuses("shutter_offset", std::string("middle"), "centred, start or end"));
+
+    // Motion blur: a dot moved 10 pixels a frame by an animated Transform
+    // smears across the 5 pixels it moves while the shutter's open, keeping
+    // its brightness.
+    auto& dot = g.create<Dot>("Dot");
+    Node& move = add(g, "Transform", "Move");
+    g.connect(dot, move, 0);
+    Curve slide;
+    slide.setKey(1, Vec2{0, 0}, Curve::Interp::Linear);
+    slide.setKey(11, Vec2{100, 0}, Curve::Interp::Linear);
+    move.setCurve("translate", slide);
+    Node& mb = add(g, "TimeBlur", "TimeBlur2");
+    g.connect(move, mb, 0);
+    mb.setParam("samples", 20);
+    RenderContext ctx = frameCtx(5);
+    ctx.format = {100, 5};
+    const Image sharp = e.render(move, ctx, {0, 0, 100, 5});
+    const Image smeared = e.render(mb, ctx, {0, 0, 100, 5});
+    double sum = 0, peak = 0;
+    int lit = 0;
+    for (int x = 0; x < 100; ++x) {
+        const double v = smeared.at(x, 2, 0);
+        sum += v;
+        peak = std::max(peak, v);
+        if (v > 0.05) ++lit;
+    }
+    CHECK(near(sharp.at(50, 2, 0), 1.0f));  // at frame 5, the dot is at 10 + 40
+    // Open from 4.75 to 5.25: the dot's centre goes from 48.25 to 52.75, so
+    // pixels 48 to 52 get about a fifth each.
+    CHECK(std::fabs(sum - 1) < 1e-3 && peak < 0.25 && lit == 5);
+    bool even = true;
+    for (int x = 48; x <= 52; ++x) even = even && std::fabs(smeared.at(x, 2, 0) - 0.2f) < 0.02f;
+    CHECK(even && smeared.at(56, 2, 0) == 0.0f && smeared.at(44, 2, 0) == 0.0f);
+}
+
 // Time nodes downstream of each other: a hold of a blend of an offset.
 static void testTimeNodesChained() {
     Graph g;
@@ -796,6 +907,7 @@ int main() {
         testTimeOffset();
         testFrameHold();
         testFrameBlend();
+        testTimeBlur();
         testTimeNodesChained();
         testFindPattern();
         testTrackFrames();
