@@ -15,7 +15,8 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
 - **Engine**: pull-based and region-driven, like OFX's regions of
   definition and interest. It renders in 64-pixel tiles on a thread pool,
   with a hash-keyed tile cache, so an edit only recomputes what's
-  downstream of it. Images are float32 with any named channels, and keep
+  downstream of it, and the parts of a comp that don't change from frame
+  to frame are rendered once. Images are float32 with any named channels, and keep
   EXR-style data and display windows.
 - **Nodes**: Read, Write, Constant, Grade, Merge, Transform, Crop,
   Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Keyer,

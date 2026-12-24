@@ -26,6 +26,7 @@ public:
     using Node::Node;
 
     const char* typeName() const override { return "Crop"; }
+    bool dependsOnFrame() const override { return false; }
     std::vector<ParamSpec> paramSpecs() const override;
     int maxInputs() const override { return 1; }
 

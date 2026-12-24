@@ -53,6 +53,9 @@ public:
     // The file's size and modification time, so cached tiles are dropped
     // when the file on disk changes; and the color config.
     void appendHash(Hasher& h, const RenderContext& ctx) const override;
+    // The frame only matters through the file it picks, which appendHash()
+    // adds, so frames that read the same file (held ones) share tiles.
+    bool dependsOnFrame() const override { return false; }
 
     // The file path that would be read for this context, or "" if the frame
     // is outside the range and `outside` is "black".

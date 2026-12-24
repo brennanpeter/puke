@@ -79,7 +79,8 @@ std::vector<std::uint64_t> computeHashes(const Snapshot& snap, const RenderConte
     for (std::size_t i = 0; i < entries.size(); ++i) {
         const Entry& e = entries[i];
         Hasher h;
-        h.add(e.node->id()).add(std::string_view(e.node->typeName())).add(ctx.frame);
+        h.add(e.node->id()).add(std::string_view(e.node->typeName()));
+        if (e.node->dependsOnFrame()) h.add(ctx.frame);
         h.add(ctx.format.width).add(ctx.format.height).add(ctx.scale);
         h.add(e.params->size());
         for (const auto& [key, value] : *e.params) {  // std::map: sorted, so order is stable

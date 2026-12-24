@@ -131,6 +131,7 @@ struct ExrOptions {
     int tileSize = 0;  // 0 = scanline file
     // Tagged ACEScg by default, so Read's auto takes the values as they are.
     std::optional<std::array<float, 8>> chromaticities = kAcesCgChromaticities;
+    std::string compression;  // "" = OIIO's default; "none" makes same-sized files
 };
 
 // Writes an image file with OIIO directly, independent of the code under test.
@@ -149,6 +150,7 @@ inline void writeImage(const std::string& path, const ExrOptions& o, const Pixel
     for (int c = 0; c < nch; ++c)
         if (o.channels[c] == "A") spec.alpha_channel = c;
     if (o.tileSize > 0) spec.tile_width = spec.tile_height = o.tileSize;
+    if (!o.compression.empty()) spec.attribute("compression", o.compression);
     if (o.chromaticities)
         spec.attribute("chromaticities", OIIO::TypeDesc(OIIO::TypeDesc::FLOAT, 8), o.chromaticities->data());
 

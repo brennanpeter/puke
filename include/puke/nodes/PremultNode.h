@@ -15,6 +15,7 @@ public:
     using Node::Node;
 
     const char* typeName() const override { return "Premult"; }
+    bool dependsOnFrame() const override { return false; }
     int maxInputs() const override { return 1; }
     ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const> inputs) const override {
         return *inputs[0];

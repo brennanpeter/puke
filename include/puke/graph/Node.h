@@ -122,10 +122,11 @@ private:
 // region was split, so tiled and untiled renders match exactly.
 //
 // Caching: the engine may reuse tiles from an earlier render. A node's cache
-// key covers its type, parameters, inputs, the frame and the node's id (so
-// two nodes never share tiles). If a node's output can change for any other
-// reason after it's created (a file on disk, say), it must add that to the
-// key in appendHash(), or stale tiles will be reused.
+// key covers its type, parameters (as they are at the frame, so animation is
+// covered), inputs, the node's id (so two nodes never share tiles) and,
+// unless dependsOnFrame() says otherwise, the frame. If a node's output can
+// change for any other reason after it's created (a file on disk, say), it
+// must add that to the key in appendHash(), or stale tiles will be reused.
 //
 // Editing while rendering: parameters are copy-on-write (each change makes
 // a new map), so a render can keep the map it started with; see Snapshot.
@@ -239,6 +240,14 @@ public:
     // would repeat (e.g. opening a file); the node then gets its whole
     // region in one call, on one thread.
     virtual bool supportsTiles() const { return true; }
+
+    // Whether this node's output can change from frame to frame by itself:
+    // besides its parameters, which the engine evaluates at the frame, and
+    // its inputs. When it can't, the frame stays out of its cache key, so a
+    // still part of a comp (a background, say) is rendered once and its tiles
+    // reused on every frame. Default true, the safe answer for a node that
+    // reads ctx.frame (an OFX plugin may); nodes that never do return false.
+    virtual bool dependsOnFrame() const { return true; }
 
     // Adds anything besides parameters and inputs that this node's output
     // depends on to its cache key. Called once per render, before compute.
