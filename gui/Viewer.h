@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "puke/core/Image.h"
 #include "puke/color/Display.h"
@@ -33,6 +34,8 @@ class QSpinBox;
 namespace pukegui {
 
 class RotoTool;
+class TrackerTool;
+class ViewerTool;
 
 class Document;
 
@@ -127,8 +130,9 @@ public:
     QPointF toWidget(QPointF image) const { return image * zoom_ + offset_; }
     QPointF toImage(QPointF widget) const;
     double zoom() const { return zoom_; }
-    // Takes mouse and key events first, and paints over the picture.
-    void setTool(RotoTool* tool);
+    // Tools take mouse and key events (after OFX overlays and color
+    // picking), in the order added, and paint over the picture.
+    void addTool(ViewerTool* tool);
 
     // An OFX overlay: drawn over the picture, given mouse and key events
     // before anything else.
@@ -168,8 +172,8 @@ protected:
 
 private:
     ViewResult result_;
-    RotoTool* tool_ = nullptr;
-    bool toolDragging_ = false;
+    std::vector<ViewerTool*> tools_;
+    ViewerTool* dragging_ = nullptr;  // the tool that took the mouse press
     OverlayHooks overlay_;
     bool overlayDragging_ = false;
     OverlayRenderer overlayRenderer_;
@@ -210,6 +214,7 @@ public:
     ~Viewer() override;
     ViewerCanvas* canvas() const { return canvas_; }
     RotoTool* rotoTool() const { return roto_; }
+    TrackerTool* trackerTool() const { return tracker_; }
 
     // Waiting for a render of what should be on screen.
     bool busy() const { return shown_ != serial_; }
@@ -290,6 +295,7 @@ private:
     std::unique_ptr<RenderWorker> worker_;
     QTimer* roiTimer_;
     RotoTool* roto_;
+    TrackerTool* tracker_;
     // The selected OFX node's overlay, if its plugin has one.
     std::unique_ptr<puke::ofx::Overlay> overlay_;
     bool overlayEditOpen_ = false;

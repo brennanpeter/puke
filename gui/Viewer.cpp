@@ -9,15 +9,18 @@
 #include <QPainter>
 #include <QSpinBox>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "Document.h"
 #include "RotoTool.h"
+#include "TrackerTool.h"
 #include "puke/color/ColorConfig.h"
 #include "puke/color/Display.h"
 #include "puke/engine/Engine.h"
@@ -217,9 +220,9 @@ void ViewerCanvas::paintEvent(QPaintEvent*) {
         p.drawText(rect().adjusted(8, 6, -8, -6), Qt::AlignTop | Qt::AlignRight,
                    QString("%1x%2%5   %3%   %4 ms").arg(f.width()).arg(f.height()).arg(int(zoom_ * 100)).arg(result_.milliseconds, 0, 'f', 0).arg(proxy));
     }
-    if (tool_) {
+    for (ViewerTool* tool : tools_) {
         p.save();
-        tool_->paint(p, [this](QPointF q) { return toWidget(q); }, zoom_);
+        tool->paint(p, [this](QPointF q) { return toWidget(q); }, zoom_);
         p.restore();
         p.setPen(QColor(200, 200, 200));
     }
@@ -274,9 +277,9 @@ puke::ofx::Overlay::View ViewerCanvas::overlayView() const {
     return v;
 }
 
-void ViewerCanvas::setTool(RotoTool* tool) {
-    tool_ = tool;
-    connect(tool, &RotoTool::changed, this, qOverload<>(&QWidget::update));
+void ViewerCanvas::addTool(ViewerTool* tool) {
+    tools_.push_back(tool);
+    connect(tool, &ViewerTool::changed, this, qOverload<>(&QWidget::update));
 }
 
 // Hits within 6 screen pixels.
@@ -335,25 +338,31 @@ void ViewerCanvas::mousePressEvent(QMouseEvent* e) {
             return;
         }
     }
-    if (e->button() == Qt::LeftButton && tool_ && tool_->press(toImage(e->position()), kHitPixels / zoom_)) {
-        toolDragging_ = true;
-        update();
-    }
+    if (e->button() == Qt::LeftButton)
+        for (ViewerTool* tool : tools_)
+            if (tool->press(toImage(e->position()), kHitPixels / zoom_)) {
+                dragging_ = tool;
+                update();
+                break;
+            }
 }
 
 void ViewerCanvas::mouseDoubleClickEvent(QMouseEvent* e) {
-    if (e->button() == Qt::LeftButton && !picking_ && tool_ && tool_->doubleClick(toImage(e->position()), kHitPixels / zoom_))
-        return;
+    if (e->button() == Qt::LeftButton && !picking_)
+        for (ViewerTool* tool : tools_)
+            if (tool->doubleClick(toImage(e->position()), kHitPixels / zoom_)) return;
     mousePressEvent(e);
 }
 
 bool ViewerCanvas::event(QEvent* e) {
     // Keys the tool wants (Delete for a selected point) aren't the window's
     // shortcuts here (Delete would remove the node).
-    if (e->type() == QEvent::ShortcutOverride && tool_ && tool_->wantsKey(static_cast<QKeyEvent*>(e)->key())) {
-        e->accept();
-        return true;
-    }
+    if (e->type() == QEvent::ShortcutOverride)
+        for (ViewerTool* tool : tools_)
+            if (tool->wantsKey(static_cast<QKeyEvent*>(e)->key())) {
+                e->accept();
+                return true;
+            }
     return QWidget::event(e);
 }
 
@@ -373,7 +382,7 @@ void ViewerCanvas::mouseMoveEvent(QMouseEvent* e) {
         if (used || overlay_.overlay->takeRedrawRequest()) update();
         if (overlayDragging_) return;
     }
-    if (toolDragging_ && tool_->move(toImage(e->position()))) return;
+    if (dragging_ && dragging_->move(toImage(e->position()))) return;
     if (panning_) {
         offset_ += e->pos() - lastMouse_;
         lastMouse_ = e->pos();
@@ -416,9 +425,8 @@ void ViewerCanvas::mouseReleaseEvent(QMouseEvent* e) {
         update();
         return;
     }
-    if (toolDragging_) {
-        toolDragging_ = false;
-        tool_->release(toImage(e->position()));
+    if (dragging_) {
+        std::exchange(dragging_, nullptr)->release(toImage(e->position()));
     }
 }
 
@@ -435,7 +443,8 @@ void ViewerCanvas::keyPressEvent(QKeyEvent* e) {
             return;
         }
     }
-    if (tool_ && tool_->key(e->key())) return;
+    for (ViewerTool* tool : tools_)
+        if (tool->key(e->key())) return;
     if (e->key() == Qt::Key_F) fit();
     else if (e->key() == Qt::Key_Home) oneToOne();
     else QWidget::keyPressEvent(e);
@@ -481,18 +490,64 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
     draw->setCheckable(true);
     draw->setToolTip("Click to add points, drag to pull handles; click the first point or press Enter to finish");
     draw->setVisible(false);
+    // Tracking the selected Tracker; only there when one is, or while tracking.
+    auto* trackBack = new QToolButton;
+    trackBack->setObjectName("trackBackward");
+    trackBack->setText("\u25C0 Track");
+    trackBack->setToolTip("Track the feature backwards from this frame to the start of the frame range");
+    auto* trackForward = new QToolButton;
+    trackForward->setObjectName("trackForward");
+    trackForward->setText("Track \u25B6");
+    trackForward->setToolTip("Track the feature forwards from this frame to the end of the frame range");
+    auto* trackStop = new QToolButton;
+    trackStop->setObjectName("trackStop");
+    trackStop->setText("Stop");
+    trackStop->setToolTip("Stop tracking, keeping the frames tracked so far");
+    auto* trackStatus = new QLabel;
+    trackStatus->setObjectName("trackStatus");
+    // Why tracking stopped can be long: it's cut off rather than widening
+    // the viewer, and in full in the tooltip.
+    trackStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    for (QWidget* w : std::initializer_list<QWidget*>{trackBack, trackForward, trackStop, trackStatus}) w->setVisible(false);
     bar->addWidget(title_, 1);
-    for (QWidget* w : std::initializer_list<QWidget*>{draw, proxy_, channel_, exposure_, display_, view_, fit}) bar->addWidget(w);
+    bar->addWidget(trackStatus, 2);
+    for (QWidget* w : std::initializer_list<QWidget*>{trackBack, trackStop, trackForward, draw, proxy_, channel_,
+                                                       exposure_, display_, view_, fit})
+        bar->addWidget(w);
     layout->addLayout(bar);
     canvas_ = new ViewerCanvas;
     roto_ = new RotoTool(doc_, this);
-    canvas_->setTool(roto_);
+    canvas_->addTool(roto_);
     connect(draw, &QToolButton::toggled, roto_, &RotoTool::setDrawing);
     connect(roto_, &RotoTool::drawingChanged, draw, [draw](bool on) {
         QSignalBlocker b(draw);
         draw->setChecked(on);
     });
     connect(&doc_, &Document::selectionChanged, draw, [this, draw] { draw->setVisible(roto_->node() != nullptr); });
+    tracker_ = new TrackerTool(doc_, this);
+    canvas_->addTool(tracker_);
+    auto showTracking = [this, trackBack, trackForward, trackStop, trackStatus] {
+        const bool tracking = tracker_->tracking();
+        const bool shown = tracking || tracker_->node();
+        for (QWidget* w : std::initializer_list<QWidget*>{trackBack, trackForward, trackStop, trackStatus}) w->setVisible(shown);
+        trackBack->setEnabled(!tracking);
+        trackForward->setEnabled(!tracking);
+        trackStop->setEnabled(tracking);
+    };
+    connect(&doc_, &Document::selectionChanged, this, showTracking);
+    connect(tracker_, &TrackerTool::trackingChanged, this, showTracking);
+    auto setTrackStatus = [trackStatus](const QString& text) {
+        trackStatus->setText(text);
+        trackStatus->setToolTip(text);
+    };
+    connect(tracker_, &TrackerTool::statusChanged, trackStatus, setTrackStatus);
+    auto startTracking = [this, setTrackStatus](bool forward) {
+        QString error;
+        if (!tracker_->track(forward, &error)) setTrackStatus(error);
+    };
+    connect(trackBack, &QToolButton::clicked, this, [startTracking] { startTracking(false); });
+    connect(trackForward, &QToolButton::clicked, this, [startTracking] { startTracking(true); });
+    connect(trackStop, &QToolButton::clicked, tracker_, &TrackerTool::stop);
     connect(&doc_, &Document::selectionChanged, this, &Viewer::updateOverlay);
     connect(&doc_, &Document::structureChanged, this, &Viewer::updateOverlay);
     connect(&doc_, &Document::paramChanged, this, [this](puke::Node* n) {

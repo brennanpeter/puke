@@ -340,20 +340,27 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
     // Made and checked before anything is recorded: a failure leaves no step.
     std::shared_ptr<puke::Node> node(puke::createNode(type, freeName(type)));
     node->setPosition(puke::Vec2{position.x(), position.y()});
-    // A frame hold holds the frame the user is on.
+    // A frame hold holds the frame the user is on. A tracker starts there
+    // too (stabilizing to it), with its track in the middle of the frame.
     if (type == "FrameHold") node->setParam("frame", frame_);
+    if (type == "Tracker") {
+        node->setParam("reference_frame", frame_);
+        const puke::Box f = settings().format.box();
+        node->setParam("track", puke::Vec2{(f.x0 + f.x1) / 2.0, (f.y0 + f.y1) / 2.0});
+    }
     std::vector<Connection> conns;
     if (upstream && node->maxInputs() > 0) {
         conns.push_back({upstream->shared_from_this(), node, 0});
         // Some nodes start from their input's frame, as a user would expect:
         // Transform pivots around its middle (the node itself defaults to
-        // the origin), Crop's box is all of it.
-        if (type == "Transform" || type == "Crop") {
+        // the origin), Crop's box is all of it, Tracker tracks its middle.
+        if (type == "Transform" || type == "Crop" || type == "Tracker") {
             try {
                 puke::Engine engine(puke::EngineOptions{.threads = 1});
                 const puke::Box f = engine.info(*upstream, {double(frame_), settings().format}).displayWindow;
-                if (type == "Transform") {
-                    node->setParam("center", puke::Vec2{(f.x0 + f.x1) / 2.0, (f.y0 + f.y1) / 2.0});
+                if (type == "Transform" || type == "Tracker") {
+                    node->setParam(type == "Transform" ? "center" : "track",
+                                   puke::Vec2{(f.x0 + f.x1) / 2.0, (f.y0 + f.y1) / 2.0});
                 } else {
                     node->setParam("box_min", puke::Vec2{double(f.x0), double(f.y0)});
                     node->setParam("box_max", puke::Vec2{double(f.x1), double(f.y1)});

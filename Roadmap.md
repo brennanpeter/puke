@@ -206,9 +206,11 @@ screen plate.
   where the match falls below `min_score`; the node keys `track` and can
   stabilize its input or match-move it relative to a reference frame.
   Python (`Node.track`) and the MCP server's `track` tool run it.
-- Next: in puke_gui, place and drag the track in the viewer (pattern and
-  search boxes drawn), and Track forward/backward buttons with progress
-  and cancel, the result one undo step.
+- Done: tracking in puke_gui. The selected Tracker's track and its
+  pattern and search squares are drawn in the viewer, to drag and resize;
+  the viewer's Track buttons track forwards or backwards on a thread of
+  their own, with Stop, keying the result as one undo step. A new Tracker
+  starts on the current frame, at the middle of its input.
 - Then, as needed: two or more points for rotation and scale; a pattern
   that updates as it goes (for features that change), with drift.
 
@@ -251,6 +253,9 @@ Smaller items already marked in the code:
   and renders, but every render hands its caller a new image.
   Crop and Transform still read through bounds-checked `Image::at()`.
 - **GUI**: there's no keyboard shortcuts editor.
+- **Tracker**: the viewer draws the track where the feature is in the
+  Tracker's input, so it doesn't line up with a stabilized or
+  match-moved view of the Tracker itself (`gui/TrackerTool.h`).
 - **Animation**: OFX plugins' paramGetDerivative() and paramGetIntegral()
   treat parameters as constant, and their key functions see no keys.
   Python's `node.params` lists plain values only (animated ones: `keys()`).

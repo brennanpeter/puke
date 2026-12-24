@@ -141,7 +141,9 @@ if(PUKE_GUI)
             gui/RenderJob.cpp
             gui/RotoTool.cpp
             gui/Timeline.cpp
-            gui/Viewer.cpp)
+            gui/TrackerTool.cpp
+            gui/Viewer.cpp
+            gui/ViewerTool.h)
         target_link_libraries(puke_gui_lib PUBLIC puke_core Qt6::Widgets Qt6::OpenGL Qt6::Network OpenGL::GL)
         target_link_libraries(puke_gui_lib PRIVATE nlohmann_json::nlohmann_json)
         target_include_directories(puke_gui_lib PUBLIC gui)

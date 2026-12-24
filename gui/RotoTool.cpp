@@ -19,7 +19,7 @@ double dist(QPointF a, QPointF b) { return std::hypot(a.x() - b.x(), a.y() - b.y
 
 }  // namespace
 
-RotoTool::RotoTool(Document& doc, QObject* parent) : QObject(parent), doc_(doc) {
+RotoTool::RotoTool(Document& doc, QObject* parent) : ViewerTool(parent), doc_(doc) {
     connect(&doc_, &Document::selectionChanged, this, [this] {
         selected_.reset();
         drag_ = Drag::None;
