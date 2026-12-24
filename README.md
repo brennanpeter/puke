@@ -23,7 +23,9 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   Despill, Backdrop.
 - **OpenFX plugins**: filters, generators and transitions, with plugin
   overlays drawn in the viewer (with OpenGL, or the OFX 1.5 Draw suite)
-  and plugins' own parameter controls in the properties panel.
+  and plugins' own parameter controls in the properties panel. Plugins
+  can read other frames (temporal clip access) and animated parameters
+  at any time.
 - **Color**: OpenColorIO 2. puke uses `$OCIO` when it's set, and
   otherwise a small built-in config. Read's "auto" color space goes by an
   EXR's chromaticities when it has them; float files that don't say are

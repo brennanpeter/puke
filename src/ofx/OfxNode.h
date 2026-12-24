@@ -3,6 +3,7 @@
 #include <map>
 #include <tuple>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -41,6 +42,9 @@ public:
     ImageInfo computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const override;
     Box inputRegion(const RenderContext& ctx, int index, const Box& outputRegion) const override;
     Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const override;
+    // kOfxImageEffectActionGetFramesNeeded, for plugins with temporal clip
+    // access (and clips that support it); otherwise just ctx.frame.
+    std::vector<double> inputFrames(const RenderContext& ctx, int index) const override;
     bool supportsTiles() const override;
     void appendHash(Hasher& h, const RenderContext& ctx) const override;
     // From the plugin's parameter descriptions (secret ones left out).
@@ -49,10 +53,11 @@ public:
     // Called by the suites (OfxHost.cpp).
     static OfxStatus clipImage(Clip& clip, double time, const OfxRectD* region, OfxPropertySetHandle* out);
     static OfxStatus clipRegionOfDefinition(Clip& clip, double time, OfxRectD* bounds);
-    // A parameter's current value: numbers (per its dimension) or text.
-    // False, with a message for the plugin's error, if the stored value
-    // doesn't fit the parameter.
-    static bool paramValue(const Param& param, std::vector<double>& numbers, std::string& text);
+    // A parameter's value: numbers (per its dimension) or text. At `time`
+    // if given (paramGetValueAtTime), else the call's. False, with a message
+    // for the plugin's error, if the stored value doesn't fit the parameter.
+    static bool paramValue(const Param& param, std::vector<double>& numbers, std::string& text,
+                           std::optional<double> time = std::nullopt);
     static void setValueFromPlugin(const Param& param, ParamValue value);
 
 private:
@@ -74,6 +79,9 @@ private:
     };
     FrameInfo frameInfo(const RenderContext& ctx) const;
     void fillContext(CallContext& call, const FrameInfo& fi, double time) const;
+    // The clips' frame range and the effect's duration, for this render
+    // (call with actionMutex_ held).
+    void setFrameRange(const RenderContext& ctx) const;
     std::string who() const;
 
     Plugin& plugin_;

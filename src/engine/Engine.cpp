@@ -1,5 +1,7 @@
 #include "puke/engine/Engine.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <type_traits>
@@ -19,8 +21,9 @@ using Entry = Snapshot::Entry;
 // Runs a node hook with the snapshot's parameters bound (see ParamScope),
 // making sure any exception names the node it came from.
 template <typename F>
-auto inNode(const Entry& e, const char* stage, F&& f, std::span<const ImageInfo* const> inputInfos = {}) {
-    ParamScope scope(*e.node, *e.params, inputInfos);
+auto inNode(const Entry& e, const char* stage, F&& f, std::span<const ImageInfo* const> inputInfos = {},
+            const CurveMap* curves = nullptr, std::span<const InputAtFrame> otherFrames = {}) {
+    ParamScope scope(*e.node, *e.params, inputInfos, curves, otherFrames);
     try {
         return f();
     } catch (const Error&) {
@@ -70,10 +73,41 @@ void hashParam(Hasher& h, const ParamValue& v) {
         v);
 }
 
+// The frames of input `j` that node `e` reads (Node::inputFrames): whether
+// it reads the one rendering, and the others, sorted, once each. `curves`
+// are its animated parameters (see Node::paramAt).
+struct InputFrames {
+    bool current = false;
+    std::vector<double> others;
+};
+InputFrames inputFrames(const Entry& e, const CurveMap* curves, const RenderContext& ctx, int j) {
+    const std::vector<double> frames = inNode(e, "frames", [&] { return e.node->inputFrames(ctx, j); }, {}, curves);
+    if (frames.size() > Node::kMaxInputFrames)
+        throw Error(e.node->name() + ": asks for " + std::to_string(frames.size()) + " frames of input " +
+                    std::to_string(j) + "; at most " + std::to_string(Node::kMaxInputFrames));
+    InputFrames out;
+    for (double f : frames) {
+        if (!std::isfinite(f))
+            throw Error(e.node->name() + ": asks for input " + std::to_string(j) + " at a frame that isn't a number");
+        if (f == ctx.frame) out.current = true;
+        else out.others.push_back(f);
+    }
+    std::sort(out.others.begin(), out.others.end());
+    out.others.erase(std::unique(out.others.begin(), out.others.end()), out.others.end());
+    return out;
+}
+
+RenderContext atFrame(const RenderContext& ctx, double frame) {
+    RenderContext c = ctx;
+    c.frame = frame;
+    return c;
+}
+
 // Each node's cache key, bottom-up: the node's identity, type and
-// parameters, the frame and format, its inputs' hashes, and whatever
-// appendHash() adds.
-std::vector<std::uint64_t> computeHashes(const Snapshot& snap, const RenderContext& ctx) {
+// parameters, the frame and format, its inputs' hashes (at every frame it
+// reads them), and whatever appendHash() adds.
+std::vector<std::uint64_t> computeHashes(const Snapshot& animated, const RenderContext& ctx) {
+    const Snapshot snap = animated.at(ctx.frame);
     const auto& entries = snap.entries();
     std::vector<std::uint64_t> hashes(entries.size());
     for (std::size_t i = 0; i < entries.size(); ++i) {
@@ -87,7 +121,13 @@ std::vector<std::uint64_t> computeHashes(const Snapshot& snap, const RenderConte
             h.add(std::string_view(key));
             hashParam(h, value);
         }
-        for (int in : e.inputs) h.add(in >= 0 ? hashes[in] : std::uint64_t{0});
+        for (int j = 0; j < static_cast<int>(e.inputs.size()); ++j) {
+            const int in = e.inputs[j];
+            h.add(in >= 0 ? hashes[in] : std::uint64_t{0});
+            if (in < 0) continue;
+            for (double f : inputFrames(e, animated.entries()[i].curves.get(), ctx, j).others)
+                h.add(f).add(computeHashes(animated.upTo(in), atFrame(ctx, f)).back());
+        }
         inNode(e, "hash", [&] { e.node->appendHash(h, ctx); });
         hashes[i] = h.value();
     }
@@ -187,7 +227,7 @@ void Engine::recycle(Image& image) {
 
 std::uint64_t Engine::renderKey(const Snapshot& snapshot, const RenderContext& ctx) {
     checkScale(ctx);
-    return computeHashes(snapshot.at(ctx.frame), ctx).back();
+    return computeHashes(snapshot, ctx).back();
 }
 
 Image Engine::render(const Node& output, const RenderContext& ctx, const Box& region) {
@@ -196,13 +236,20 @@ Image Engine::render(const Node& output, const RenderContext& ctx, const Box& re
 
 Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const Box& region) {
     checkScale(ctx);
-    const Snapshot snap = animated.at(ctx.frame);  // parameters as they are at this frame
     stats_ = {};
+    return renderSnapshot(animated, ctx, region, nullptr);
+}
+
+Image Engine::renderSnapshot(const Snapshot& animated, const RenderContext& ctx, const Box& region,
+                             ImageInfo* clippedInfo) {
+    const Snapshot snap = animated.at(ctx.frame);  // parameters as they are at this frame
     const auto& entries = snap.entries();
     const std::vector<ImageInfo> infos = computeInfos(snap, ctx);
     const std::vector<std::uint64_t> hashes =
-        cache_ ? computeHashes(snap, ctx) : std::vector<std::uint64_t>(entries.size());
+        cache_ ? computeHashes(animated, ctx) : std::vector<std::uint64_t>(entries.size());
     const int n = static_cast<int>(entries.size());
+    // Each node's animated parameters, for Node::paramAt().
+    auto curvesOf = [&](int i) { return animated.entries()[i].curves.get(); };
 
     // Regions and cache lookups, top-down. Reverse topological order
     // guarantees every consumer of a node has added its request before that
@@ -224,6 +271,14 @@ Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const B
     std::vector<std::vector<const ImageInfo*>> inputInfos(n);
     for (int i = 0; i < n; ++i)
         for (int in : entries[i].inputs) inputInfos[i].push_back(in >= 0 ? &infos[in] : nullptr);
+    // Inputs a node reads at other frames (Node::inputFrames): rendered on
+    // their own just before it computes.
+    struct OtherFrame {
+        int index, entry;
+        double frame;
+        Box region;
+    };
+    std::vector<std::vector<OtherFrame>> otherFrames(n);
 
     regions[n - 1] = region;
     for (int i = n - 1; i >= 0; --i) {
@@ -245,8 +300,11 @@ Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const B
         for (int j = 0; j < static_cast<int>(e.inputs.size()); ++j) {
             const int k = e.inputs[j];
             if (k < 0) continue;
-            const Box need = inNode(e, "region", [&] { return node->inputRegion(ctx, j, misses); }, inputInfos[i]);
-            regions[k] = regions[k].unite(need);
+            const InputFrames frames = inputFrames(e, curvesOf(i), ctx, j);
+            const Box need = inNode(e, "region", [&] { return node->inputRegion(ctx, j, misses); }, inputInfos[i],
+                                    curvesOf(i));
+            if (frames.current) regions[k] = regions[k].unite(need);
+            for (double f : frames.others) otherFrames[i].push_back({j, k, f, need});
         }
     }
 
@@ -271,10 +329,27 @@ Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const B
             for (std::size_t j = 0; j < e.inputs.size(); ++j)
                 if (e.inputs[j] >= 0) ins[j] = &images[e.inputs[j]];
 
+            // Inputs at other frames: each a render of its own, of the part of
+            // the graph above the input, at that frame. (One at a time, before
+            // this node's tiles start, so it can use the thread pool too.)
+            std::vector<Image> otherImages;
+            std::vector<ImageInfo> otherInfos;
+            otherImages.reserve(otherFrames[i].size());
+            otherInfos.reserve(otherFrames[i].size());
+            for (const OtherFrame& f : otherFrames[i]) {
+                otherInfos.emplace_back();
+                otherImages.push_back(renderSnapshot(animated.upTo(f.entry), atFrame(ctx, f.frame), f.region,
+                                                     &otherInfos.back()));
+            }
+            std::vector<InputAtFrame> others;
+            for (std::size_t f = 0; f < otherFrames[i].size(); ++f)
+                others.push_back({otherFrames[i][f].index, otherFrames[i][f].frame, &otherImages[f], &otherInfos[f]});
+
             // Runs compute() for one tile and checks it kept to the contract.
             auto computeTile = [&](const Box& tile) {
                 if (ctx.cancelled()) throw Cancelled();  // the pool skips the tiles left
-                Image img = inNode(e, "render", [&] { return node->compute(ctx, tile, ins); }, inputInfos[i]);
+                Image img = inNode(e, "render", [&] { return node->compute(ctx, tile, ins); }, inputInfos[i],
+                                   curvesOf(i), others);
                 if (img.region() != tile || img.channels() != infos[i].channels)
                     throw Error(node->name() + ": " + node->typeName() +
                                 " node returned a different region or channel list than requested");
@@ -306,6 +381,7 @@ Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const B
                 images[i] = std::move(out);
             }
             hits[i].clear();  // release this node's hold on cached tiles
+            for (Image& img : otherImages) recycle(img);
 
             stats_.tilesFromCache += static_cast<long long>(nodeTiles.size()) - missed;
             stats_.tilesComputed += missed;
@@ -317,9 +393,11 @@ Image Engine::render(const Snapshot& animated, const RenderContext& ctx, const B
             if (k >= 0 && --usesLeft[k] == 0) recycle(images[k]);
     }
     // The output was clipped to its data window; give the caller exactly what
-    // they asked for, zero-padded.
+    // they asked for, zero-padded (or, for an input at another frame, just
+    // the clipped part, with its info).
     Image result = std::move(images[n - 1]);
-    if (result.region() != region) result = cropped(result, region);
+    if (clippedInfo) *clippedInfo = infos[n - 1];
+    else if (result.region() != region) result = cropped(result, region);
     return result;
 }
 

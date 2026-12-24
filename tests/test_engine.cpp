@@ -959,6 +959,178 @@ static void testCancel() {
     }
 }
 
+// Averages its input over frames at fixed offsets from the one rendering,
+// times its "gain" as it is `gainLag` frames earlier (Node::paramAt).
+class FrameBlendNode : public Node, public Probe {
+public:
+    FrameBlendNode(std::string name, std::vector<double> offsets, double gainLag = 0)
+        : Node(std::move(name)), offsets_(std::move(offsets)), gainLag_(gainLag) {}
+    const char* typeName() const override { return "FrameBlend"; }
+    int maxInputs() const override { return 1; }
+    bool dependsOnFrame() const override { return false; }
+
+    std::vector<double> inputFrames(const RenderContext& ctx, int) const override {
+        std::vector<double> frames;
+        for (double o : offsets_) frames.push_back(ctx.frame + o);
+        return frames;
+    }
+    ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const> in) const override {
+        ImageInfo info = *in[0];
+        info.dataWindow = kFormat;  // other frames' data windows may differ
+        return info;
+    }
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> in) const override {
+        record(region);
+        const auto gainValue = paramAt("gain", ctx.frame - gainLag_);
+        const float gain = gainValue ? static_cast<float>(std::get<double>(*gainValue)) : 1.0f;
+        Image out(region, kRGBA);
+        for (double o : offsets_) {
+            const Image* src = o == 0 ? in[0] : inputAt(0, ctx.frame + o);
+            if (!src) throw Error(name() + ": no image at frame " + std::to_string(ctx.frame + o));
+            for (int y = region.y0; y < region.y1; ++y)
+                for (int x = region.x0; x < region.x1; ++x)
+                    for (int c = 0; c < 4; ++c)
+                        out.pixel(x, y)[c] += src->at(x, y, c) * gain / static_cast<float>(offsets_.size());
+        }
+        return out;
+    }
+
+private:
+    std::vector<double> offsets_;
+    double gainLag_;
+};
+
+static RenderContext atFrame(double frame) {
+    RenderContext ctx;
+    ctx.frame = frame;
+    ctx.format = {64, 32};
+    return ctx;
+}
+
+// A curve whose value is the frame number.
+static Curve frameCurve() {
+    Curve c;
+    c.setKey(0, 0.0, Curve::Interp::Linear);
+    c.setKey(1000, 1000.0, Curve::Interp::Linear);
+    return c;
+}
+
+static void testOtherFrames() {
+    // A source whose value is the frame number, blended over frames -2, 0
+    // and +1: (3 + 5 + 6) / 3 at frame 5. Upstream animation is evaluated
+    // at each frame.
+    {
+        Graph g;
+        auto& src = g.create<ConstantNode>("Src", 0.0f, kFormat);
+        src.setCurve("value", frameCurve());
+        auto& blend = g.create<FrameBlendNode>("Blend", std::vector<double>{-2, 0, 1});
+        g.connect(src, blend, 0);
+        for (int threads : {1, 4}) {
+            Engine e(EngineOptions{.threads = threads, .tileSize = threads == 1 ? 64 : 16});
+            const Image img = e.render(blend, atFrame(5), kFormat);
+            CHECK(std::fabs(img.at(10, 10, 0) - 14.0f / 3) < 1e-5f && std::fabs(img.at(63, 31, 3) - 14.0f / 3) < 1e-5f);
+        }
+        // Nodes that ask for nothing else are as before.
+        CHECK(std::fabs(Engine().render(src, atFrame(5), kFormat).at(0, 0, 0) - 5.0f) < 1e-6f);
+    }
+
+    // Only another frame (a time offset): the input isn't rendered at the
+    // frame being rendered at all.
+    {
+        Graph g;
+        auto& src = g.create<ConstantNode>("Src", 0.0f, kFormat);
+        src.setCurve("value", frameCurve());
+        auto& later = g.create<FrameBlendNode>("Later", std::vector<double>{3});
+        g.connect(src, later, 0);
+        Engine e(EngineOptions{.threads = 1, .tileSize = 64});
+        CHECK(std::fabs(e.render(later, atFrame(5), kFormat).at(1, 1, 0) - 8.0f) < 1e-6f);
+        CHECK(src.computeCalls == 1);  // at frame 8 only
+    }
+
+    // The region asked of the input is the same at every frame: a blur
+    // between them gets its padding at each.
+    {
+        Graph g;
+        auto& src = g.create<ConstantNode>("Src", 0.0f, Box{20, 0, 30, 32});
+        src.setCurve("value", frameCurve());
+        auto& blur = g.create<BlurXNode>("Blur", 3);
+        auto& blend = g.create<FrameBlendNode>("Blend", std::vector<double>{-1, 1});
+        g.connect(src, blur, 0);
+        g.connect(blur, blend, 0);
+        Engine e(EngineOptions{.threads = 4, .tileSize = 8});
+        const Box part{16, 4, 24, 12};
+        const Image img = e.render(blend, atFrame(10), part);
+        const Image at9 = e.render(blur, atFrame(9), part), at11 = e.render(blur, atFrame(11), part);
+        float worst = 0;
+        for (int y = part.y0; y < part.y1; ++y)
+            for (int x = part.x0; x < part.x1; ++x)
+                worst = std::max(worst, std::fabs(img.at(x, y, 0) - (at9.at(x, y, 0) + at11.at(x, y, 0)) / 2));
+        CHECK(worst < 1e-5f && img.at(18, 5, 0) > 0);
+    }
+
+    // Blends of blends: each renders its input at its own frames.
+    {
+        Graph g;
+        auto& src = g.create<ConstantNode>("Src", 0.0f, kFormat);
+        src.setCurve("value", frameCurve());
+        auto& inner = g.create<FrameBlendNode>("Inner", std::vector<double>{0, 2});   // f + 1
+        auto& outer = g.create<FrameBlendNode>("Outer", std::vector<double>{-4, 0});  // f - 2, then + 1
+        g.connect(src, inner, 0);
+        g.connect(inner, outer, 0);
+        CHECK(std::fabs(Engine().render(outer, atFrame(10), kFormat).at(0, 0, 0) - 9.0f) < 1e-5f);
+    }
+
+    // paramAt(): a node's own parameter at another frame, from the snapshot.
+    {
+        Graph g;
+        auto& src = g.create<ConstantNode>("Src", 1.0f, kFormat);
+        auto& blend = g.create<FrameBlendNode>("Blend", std::vector<double>{0}, 4);
+        g.connect(src, blend, 0);
+        blend.setCurve("gain", frameCurve());
+        CHECK(std::fabs(Engine().render(blend, atFrame(10), kFormat).at(0, 0, 0) - 6.0f) < 1e-6f);
+        blend.setParam("gain", 0.5);  // not animated: the same at every frame
+        CHECK(std::fabs(Engine().render(blend, atFrame(10), kFormat).at(0, 0, 0) - 0.5f) < 1e-6f);
+        CHECK((blend.paramAt("gain", 3) == ParamValue(0.5)));  // outside a render: valueAt()
+    }
+
+    // Cache keys cover the input at the other frames: an edit that changes
+    // only frame 3 changes a frame 5 that reads it, though nothing at frame
+    // 5 itself changed.
+    {
+        Graph g;
+        auto& src = g.create<ConstantNode>("Src", 0.0f, kFormat);
+        Curve steps;
+        steps.setKey(1, 1.0, Curve::Interp::Constant);
+        steps.setKey(4, 10.0, Curve::Interp::Constant);
+        src.setCurve("value", steps);
+        auto& blend = g.create<FrameBlendNode>("Blend", std::vector<double>{-2, 0});
+        g.connect(src, blend, 0);
+        Engine e(EngineOptions{.threads = 2, .tileSize = 16, .cacheBytes = 16 << 20});
+        CHECK(std::fabs(e.render(blend, atFrame(5), kFormat).at(0, 0, 0) - 5.5f) < 1e-6f);
+        const auto key = Engine::renderKey(Snapshot::of(blend), atFrame(5));
+        e.render(blend, atFrame(5), kFormat);
+        CHECK(e.lastStats().tilesComputed == 0);  // cached
+        steps.setKey(1, 3.0, Curve::Interp::Constant);
+        src.setCurve("value", steps);
+        CHECK(Engine::renderKey(Snapshot::of(blend), atFrame(5)) != key);
+        CHECK(std::fabs(e.render(blend, atFrame(5), kFormat).at(0, 0, 0) - 6.5f) < 1e-6f);
+    }
+
+    // Mistakes are reported, naming the node.
+    {
+        Graph g;
+        auto& src = g.create<ConstantNode>("Src", 1.0f, kFormat);
+        std::vector<double> many(1001);
+        for (std::size_t i = 0; i < many.size(); ++i) many[i] = static_cast<double>(i) + 1;
+        auto& greedy = g.create<FrameBlendNode>("Greedy", many);
+        auto& bad = g.create<FrameBlendNode>("Bad", std::vector<double>{std::nan("")});
+        g.connect(src, greedy, 0);
+        g.connect(src, bad, 0);
+        CHECK_THROWS(Engine().render(greedy, atFrame(1), kFormat), "Greedy: asks for 1001 frames of input 0; at most 1000");
+        CHECK_THROWS(Engine().render(bad, atFrame(1), kFormat), "Bad: asks for input 0 at a frame that isn't a number");
+    }
+}
+
 int main() {
     try {
         testRegionOfInterest();
@@ -988,6 +1160,7 @@ int main() {
         testSnapshotsAreFrozen();
         testEditingWhileRendering();
         testCancel();
+        testOtherFrames();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         ++test::failures;

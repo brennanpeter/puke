@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -12,6 +13,7 @@
 
 #include "TestUtil.h"
 #include "puke/engine/Engine.h"
+#include "puke/engine/Snapshot.h"
 #include "puke/graph/Graph.h"
 #include "puke/nodes/Registry.h"
 #include "puke/ofx/OfxHost.h"
@@ -51,7 +53,7 @@ static void testDiscovery() {
     const auto plugins = ofx::plugins();
     std::vector<std::string> ids;
     for (const auto& p : plugins) ids.push_back(p.identifier);
-    for (const char* id : {"org.puke.test.ByteOnly", "org.puke.test.Coords", "org.puke.test.Gain", "org.puke.test.Generator",
+    for (const char* id : {"org.puke.test.ByteOnly", "org.puke.test.Coords", "org.puke.test.Echo", "org.puke.test.Gain", "org.puke.test.Generator",
                            "org.puke.test.Marker", "org.puke.test.MaskMultiply", "org.puke.test.Point", "org.puke.test.Shift",
                            "org.puke.test.Stall", "org.puke.test.Transition"})
         CHECK(std::find(ids.begin(), ids.end(), id) != ids.end());
@@ -597,6 +599,75 @@ static void testCacheAndProjects() {
     CHECK(samePixels(Engine().render(*loaded.find("Gain1"), {}, kData), first));
 }
 
+// Temporal clip access: Echo averages its Source over neighbouring frames,
+// which the engine renders for it, and reads its scale a frame earlier.
+static void testOtherFrames() {
+    Graph g;
+    auto& src = source(g);
+    Node& vary = g.add(createNode("Grade", "Vary"));  // multiply = frame / 10: each frame different
+    Curve byFrame;
+    byFrame.setKey(0, 0.0, Curve::Interp::Linear);
+    byFrame.setKey(100, 10.0, Curve::Interp::Linear);
+    vary.setCurve("multiply", byFrame);
+    Node& echo = ofxNode(g, "org.puke.test.Echo", "Echo1");
+    Curve scale;
+    scale.setKey(0, 0.0, Curve::Interp::Linear);
+    scale.setKey(100, 1.0, Curve::Interp::Linear);
+    echo.setCurve("scale", scale);
+    g.connect(src, vary, 0);
+    g.connect(vary, echo, 0);
+
+    auto at = [](double frame) {
+        RenderContext ctx;
+        ctx.frame = frame;
+        ctx.firstFrame = 1;
+        ctx.lastFrame = 100;
+        return ctx;
+    };
+    // The average of `frames` of Vary, RGB times `k`.
+    Engine e(EngineOptions{.threads = 4, .tileSize = 8});
+    auto expected = [&](std::vector<double> frames, float k) {
+        Image sum(kData, kRGBA);
+        for (double f : frames) {
+            const Image v = e.render(vary, at(f), kData);
+            for (int y = kData.y0; y < kData.y1; ++y)
+                for (int x = kData.x0; x < kData.x1; ++x)
+                    for (int c = 0; c < 4; ++c)
+                        sum.pixel(x, y)[c] += v.at(x, y, c) * (c < 3 ? k : 1.0f) / static_cast<float>(frames.size());
+        }
+        return sum;
+    };
+    auto close = [](const Image& a, const Image& b) {
+        float worst = 0;
+        for (int y = kData.y0; y < kData.y1; ++y)
+            for (int x = kData.x0; x < kData.x1; ++x)
+                for (int c = 0; c < 4; ++c) worst = std::max(worst, std::fabs(a.at(x, y, c) - b.at(x, y, c)));
+        return worst < 1e-5f;
+    };
+
+    CHECK(close(e.render(echo, at(10), kData), expected({9, 10, 11}, 0.09f)));
+    echo.setParam("spread", 2);
+    CHECK(close(e.render(echo, at(10), kData), expected({8, 9, 10, 11, 12}, 0.09f)));
+    // Clips' frame range is the project's: Echo keeps inside it.
+    CHECK(close(e.render(echo, at(1), kData), expected({1, 2, 3}, 0.0f)));
+    CHECK(close(e.render(echo, at(100), kData), expected({98, 99, 100}, 0.99f)));
+    // Tiles and threads don't change anything.
+    CHECK(samePixels(Engine(EngineOptions{.threads = 1, .tileSize = 1 << 20}).render(echo, at(10), kData),
+                     e.render(echo, at(10), kData)));
+
+    // An edit to a neighbouring frame alone changes the frame's cache key.
+    echo.setParam("spread", 1);
+    const auto key = Engine::renderKey(Snapshot::of(echo), at(10));
+    const auto varyKey = Engine::renderKey(Snapshot::of(vary), at(10));
+    byFrame.setKey(10, 1.0, Curve::Interp::Linear);  // on the line: frame 10 and before are as they were
+    byFrame.setKey(11, 5.0, Curve::Interp::Linear);
+    vary.setCurve("multiply", byFrame);
+    CHECK(Engine::renderKey(Snapshot::of(vary), at(10)) == varyKey);
+    CHECK(Engine::renderKey(Snapshot::of(echo), at(10)) != key);
+    CHECK(close(e.render(echo, at(10), kData), expected({9, 10, 11}, 0.09f)));
+    CHECK(Engine::renderKey(Snapshot::of(echo), at(20)) != Engine::renderKey(Snapshot::of(echo), at(21)));
+}
+
 int main() {
     try {
         testDiscovery();
@@ -614,6 +685,7 @@ int main() {
         testParamInteract();
         testCancel();
         testCacheAndProjects();
+        testOtherFrames();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         ++test::failures;

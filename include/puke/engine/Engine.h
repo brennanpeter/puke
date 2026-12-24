@@ -52,6 +52,11 @@ std::vector<Box> tilesOf(const Box& region, int tileSize, bool fullRows = false)
 //   4. Compute: bottom-up, compute each node's region exactly once. Images
 //               are freed as soon as their last consumer has run.
 //
+// Other frames: a node that reads an input at frames besides the one
+// rendering (Node::inputFrames) gets the input rendered at each of them,
+// just before it computes: a render of its own of the part of the graph
+// above that input. Its cache key covers its inputs at those frames.
+//
 // Threading: nodes are computed one at a time, in order. Each node's region
 // is split into tiles (see EngineOptions::tileSize) and its tiles run in
 // parallel on the engine's thread pool. Nodes that read whole rows can ask
@@ -126,6 +131,10 @@ private:
     // nodes' own work. A few are kept (kMaxSpare in Engine.cpp).
     std::vector<std::vector<float>> spare_;
     std::vector<float> takeStorage(std::size_t floats);
+    // render() without resetting the stats. With `clippedInfo`, the image
+    // is left clipped to the output's data window, and its info goes there.
+    Image renderSnapshot(const Snapshot& animated, const RenderContext& ctx, const Box& region,
+                         ImageInfo* clippedInfo);
     void recycle(Image& image);
 };
 

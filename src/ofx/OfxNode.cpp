@@ -36,6 +36,12 @@ void addRenderArgs(PropertySet& args, double time, double scale) {
     args.setDouble(kOfxPropTime, 0, time);
 }
 
+// The frame range clips report: the project's, stretched to take in the
+// frame rendering.
+std::pair<double, double> frameRange(const RenderContext& ctx) {
+    return {std::min(ctx.firstFrame, ctx.frame), std::max(ctx.lastFrame, ctx.frame)};
+}
+
 }  // namespace
 
 // ================================================================ setup
@@ -110,11 +116,13 @@ bool OfxNode::supportsTiles() const {
     return true;
 }
 
-void OfxNode::appendHash(Hasher& h, const RenderContext&) const {
+void OfxNode::appendHash(Hasher& h, const RenderContext& ctx) const {
     h.add(std::string_view(plugin_.identifier))
         .add(plugin_.api->pluginVersionMajor)
         .add(plugin_.api->pluginVersionMinor)
         .add(std::string_view(plugin_.context));
+    const auto [first, last] = frameRange(ctx);  // plugins see it as their clips'
+    h.add(first).add(last);
 }
 
 std::string OfxNode::description() const {
@@ -234,10 +242,7 @@ ImageInfo OfxNode::computeInfo(const RenderContext& ctx, std::span<const ImageIn
     e.setDoubles(kOfxImageEffectPropProjectExtent, {double(project.x2), double(project.y2)});
     for (std::size_t i = 0; i < inputClips_.size(); ++i)
         inputClips_[i]->setInt(kOfxImageClipPropConnected, 0, fi.connected[i] ? 1 : 0);
-    for (const auto& c : e.clips) {
-        c->setDoubles(kOfxImageEffectPropFrameRange, {ctx.frame, ctx.frame});
-        c->setDoubles(kOfxImageEffectPropUnmappedFrameRange, {ctx.frame, ctx.frame});
-    }
+    setFrameRange(ctx);
 
     // Default region of definition: the Source's for filters, the union of
     // the connected inputs' otherwise, the project's frame with none.
@@ -291,6 +296,54 @@ Box OfxNode::inputRegion(const RenderContext& ctx, int index, const Box& outputR
     for (const Clip* c : inputClips_) setRectD(out, ("OfxImageClipPropRoI_" + c->name).c_str(), wanted);
     plugin_.call(kOfxImageEffectActionGetRegionsOfInterest, instance_->handle(), &in, &out, who());
     return fi.fromCanonical(getRectD(out, ("OfxImageClipPropRoI_" + inputClips_[index]->name).c_str()));
+}
+
+void OfxNode::setFrameRange(const RenderContext& ctx) const {
+    const auto [first, last] = frameRange(ctx);
+    instance_->setDouble(kOfxImageEffectInstancePropEffectDuration, 0, last - first + 1);
+    for (const auto& c : instance_->clips) {
+        c->setDoubles(kOfxImageEffectPropFrameRange, {first, last});
+        c->setDoubles(kOfxImageEffectPropUnmappedFrameRange, {first, last});
+    }
+}
+
+std::vector<double> OfxNode::inputFrames(const RenderContext& ctx, int index) const {
+    const Clip& clip = *inputClips_[index];
+    if (!plugin_.contextDescriptor->getInt(kOfxImageEffectPropTemporalClipAccess) ||
+        !clip.getInt(kOfxImageEffectPropTemporalClipAccess))
+        return {ctx.frame};
+
+    // Also asked when only working out cache keys, before any info pass for
+    // the frame: then without input infos.
+    FrameInfo fi;
+    fi.scale = ctx.scale;
+    {
+        std::lock_guard lock(infoMutex_);
+        if (auto it = frameInfos_.find(keyOf(ctx)); it != frameInfos_.end()) fi = it->second;
+    }
+    std::lock_guard lock(actionMutex_);
+    std::unique_lock unsafe(plugin_.renderMutex, std::defer_lock);
+    if (plugin_.contextDescriptor->getString(kOfxImageEffectPluginRenderThreadSafety) == kOfxImageEffectRenderUnsafe)
+        unsafe.lock();
+
+    setFrameRange(ctx);  // it may read it, and this may come before the info pass
+    CallContext call;
+    fillContext(call, fi, ctx.frame);
+    ScopedContext scope(&call);
+    PropertySet in, out;
+    in.setDouble(kOfxPropTime, 0, ctx.frame);
+    const std::string prop = "OfxImageClipPropFrameRange_" + clip.name;
+    out.setDoubles(prop.c_str(), {ctx.frame, ctx.frame});
+    plugin_.call(kOfxImageEffectActionGetFramesNeeded, instance_->handle(), &in, &out, who());
+
+    // Ranges, as pairs: every whole step from each one's start to its end.
+    const std::vector<double> ranges = out.getDoubles(prop.c_str());
+    std::vector<double> frames;
+    for (std::size_t i = 0; i + 1 < ranges.size(); i += 2)
+        for (double t = ranges[i]; t <= ranges[i + 1] + 1e-9 && frames.size() <= kMaxInputFrames; t += 1)
+            frames.push_back(t);  // (one too many: the engine says so)
+    if (frames.empty()) frames.push_back(ctx.frame);
+    return frames;
 }
 
 Image OfxNode::compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const {
@@ -356,10 +409,7 @@ OfxStatus OfxNode::clipImage(Clip& clip, double time, const OfxRectD*, OfxProper
         noteProblem("clip images can only be fetched while rendering");
         return kOfxStatFailed;
     }
-    if (std::fabs(time - call->time) > 1e-6) {
-        noteProblem("puke can only provide the frame being rendered (asked for " + std::to_string(time) + ")");
-        return kOfxStatFailed;
-    }
+    const bool now = std::fabs(time - call->time) <= 1e-6;
 
     const float* data = nullptr;
     Box bounds, rod;
@@ -367,20 +417,33 @@ OfxStatus OfxNode::clipImage(Clip& clip, double time, const OfxRectD*, OfxProper
     static const float dummy[4] = {0, 0, 0, 0};  // plugins expect a pointer even for empty images
 
     if (clip.input < 0) {  // the output clip: the buffer being rendered
+        if (!now) {
+            noteProblem("puke can only provide the output at the frame being rendered (asked for " +
+                        std::to_string(time) + ")");
+            return kOfxStatFailed;
+        }
         data = call->output->data();
         bounds = call->renderWindow;
         rod = call->outputInfo.dataWindow;
     } else {
         const std::size_t idx = static_cast<std::size_t>(clip.input);
         if (idx >= call->inputs.size() || !call->inputs[idx]) return kOfxStatFailed;  // not connected
-        const Image& img = *call->inputs[idx];
+        // Another frame: one the plugin asked for in getFramesNeeded, which
+        // the engine rendered for this render (Node::inputAt).
+        const Image* other = now ? nullptr : call->node->inputAt(clip.input, time);
+        if (!now && !other) {
+            noteProblem("frame " + std::to_string(time) + " of clip '" + clip.name +
+                        "' wasn't asked for in getFramesNeeded");
+            return kOfxStatFailed;
+        }
+        const Image& img = now ? *call->inputs[idx] : *other;
         const bool alphaOnly = clip.getString(kOfxImageEffectPropComponents) == kOfxImageComponentAlpha;
         nch = alphaOnly ? 1 : 4;
         bounds = img.region();
-        rod = call->inputInfos[idx].dataWindow;
+        rod = now ? call->inputInfos[idx].dataWindow : call->node->inputInfoAt(clip.input, time)->dataWindow;
 
         std::lock_guard lock(call->buffersMutex);
-        auto [it, fresh] = call->buffers.try_emplace(&clip);
+        auto [it, fresh] = call->buffers.try_emplace({&clip, now ? call->time : time});
         std::vector<float>& buf = it->second;
         if (fresh) {
             // puke channels -> RGBA (or A): R/G/B by name (a lone Y as grey),
@@ -426,11 +489,15 @@ OfxStatus OfxNode::clipImage(Clip& clip, double time, const OfxRectD*, OfxProper
     return kOfxStatOK;
 }
 
-OfxStatus OfxNode::clipRegionOfDefinition(Clip& clip, double, OfxRectD* bounds) {
+OfxStatus OfxNode::clipRegionOfDefinition(Clip& clip, double time, OfxRectD* bounds) {
     CallContext* call = currentContext();
     if (!clip.effect || !call || call->node != clip.effect->node) return kOfxStatFailed;
     Box rod;
+    // An input at another frame, during a render that has it; otherwise the
+    // frame rendering's.
+    const ImageInfo* other = clip.input >= 0 ? call->node->inputInfoAt(clip.input, time) : nullptr;
     if (clip.input < 0) rod = call->outputInfo.dataWindow;
+    else if (other) rod = other->dataWindow;
     else if (static_cast<std::size_t>(clip.input) < call->inputInfos.size() && call->connected[clip.input])
         rod = call->inputInfos[clip.input].dataWindow;
     // Canonical coordinates: full size.
@@ -439,7 +506,8 @@ OfxStatus OfxNode::clipRegionOfDefinition(Clip& clip, double, OfxRectD* bounds) 
     return kOfxStatOK;
 }
 
-bool OfxNode::paramValue(const Param& param, std::vector<double>& numbers, std::string& text) {
+bool OfxNode::paramValue(const Param& param, std::vector<double>& numbers, std::string& text,
+                         std::optional<double> time) {
     const OfxNode* node = param.effect ? param.effect->node : nullptr;
     const std::string& type = param.type;
     const bool isString = type == kOfxParamTypeString || type == kOfxParamTypeCustom;
@@ -451,7 +519,12 @@ bool OfxNode::paramValue(const Param& param, std::vector<double>& numbers, std::
     // The user's value, then one the plugin set itself, then the default.
     const ParamValue* value = nullptr;
     ParamValue fromPlugin;
-    if (node) {
+    std::optional<ParamValue> atTime;
+    if (node && time) atTime = node->paramAt(param.name, *time);  // the snapshot's, during a render
+    if (atTime) {
+        fromPlugin = *atTime;
+        value = &fromPlugin;
+    } else if (node) {
         auto it = node->params().find(param.name);
         std::optional<ParamValue> animated;
         if (it == node->params().end() && node->animated(param.name)) {

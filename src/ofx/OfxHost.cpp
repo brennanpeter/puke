@@ -12,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <utility>
 
@@ -520,13 +521,14 @@ OfxStatus paramGetPropertySet(OfxParamHandle p, OfxPropertySetHandle* out) {
     return kOfxStatOK;
 }
 
-// Writes a parameter's value to the pointers in `ap`, as the parameter
-// suite's variadic getters do. `scale` multiplies numbers (for integrals).
-OfxStatus writeValue(Param& p, va_list ap, double scale = 1.0) {
+// Writes a parameter's value (at `time`, or the call's) to the pointers in
+// `ap`, as the parameter suite's variadic getters do. `scale` multiplies
+// numbers (for integrals).
+OfxStatus writeValue(Param& p, va_list ap, double scale = 1.0, std::optional<double> time = std::nullopt) {
     if (!hasValue(p.type)) return kOfxStatErrUnsupported;
     std::vector<double> numbers;
     std::string text;
-    if (!OfxNode::paramValue(p, numbers, text)) return kOfxStatErrValue;
+    if (!OfxNode::paramValue(p, numbers, text, time)) return kOfxStatErrValue;
     if (isStringType(p.type)) {
         // The pointer must stay valid after we return: keep the text on the
         // parameter, per thread, until the next read.
@@ -552,16 +554,16 @@ OfxStatus paramGetValue(OfxParamHandle h, ...) {
     return s;
 }
 
-OfxStatus paramGetValueAtTime(OfxParamHandle h, OfxTime time, ...) {  // no animation: same at every time
+OfxStatus paramGetValueAtTime(OfxParamHandle h, OfxTime time, ...) {
     if (!h) return kOfxStatErrBadHandle;
     va_list ap;
     va_start(ap, time);
-    const OfxStatus s = writeValue(*asParam(h), ap);
+    const OfxStatus s = writeValue(*asParam(h), ap, 1.0, time);
     va_end(ap);
     return s;
 }
 
-OfxStatus paramGetDerivative(OfxParamHandle h, OfxTime time, ...) {  // constant: zero
+OfxStatus paramGetDerivative(OfxParamHandle h, OfxTime time, ...) {  // taken as constant: zero
     if (!h) return kOfxStatErrBadHandle;
     va_list ap;
     va_start(ap, time);
@@ -570,7 +572,7 @@ OfxStatus paramGetDerivative(OfxParamHandle h, OfxTime time, ...) {  // constant
     return s;
 }
 
-OfxStatus paramGetIntegral(OfxParamHandle h, OfxTime t1, OfxTime t2, ...) {  // constant: value * duration
+OfxStatus paramGetIntegral(OfxParamHandle h, OfxTime t1, OfxTime t2, ...) {  // taken as constant: value * duration
     if (!h) return kOfxStatErrBadHandle;
     va_list ap;
     va_start(ap, t2);
@@ -792,7 +794,7 @@ OfxHost* host() {
         p.setInt(kOfxImageEffectPropSupportsOverlays, 0, 1);  // drawn by a GUI (Overlay), OpenGL or Draw suite
         p.setInt(kOfxImageEffectPropSupportsMultiResolution, 0, 0);
         p.setInt(kOfxImageEffectPropSupportsTiles, 0, 1);
-        p.setInt(kOfxImageEffectPropTemporalClipAccess, 0, 0);
+        p.setInt(kOfxImageEffectPropTemporalClipAccess, 0, 1);  // see OfxNode::inputFrames
         p.setStrings(kOfxImageEffectPropSupportedComponents, {kOfxImageComponentRGBA, kOfxImageComponentAlpha});
         p.setStrings(kOfxImageEffectPropSupportedContexts,
                      {kOfxImageEffectContextFilter, kOfxImageEffectContextGenerator, kOfxImageEffectContextGeneral});

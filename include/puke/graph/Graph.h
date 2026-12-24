@@ -29,6 +29,8 @@ struct ProjectSettings {
         RenderContext ctx{frame, format, scale};
         ctx.floatColorSpace = floatColorSpace;
         ctx.folder = folder;
+        ctx.firstFrame = firstFrame;
+        ctx.lastFrame = lastFrame;
         return ctx;
     }
 

@@ -24,9 +24,16 @@
 //                               on, its render waits until the host's abort()
 //                               says stop (giving up after 10 seconds), then
 //                               fails: a slow plugin, for testing cancelling.
+//   org.puke.test.Echo          Filter with temporal clip access. Averages
+//                               its Source over frames t - spread to
+//                               t + spread (kept inside the clip's frame
+//                               range), times its scale as it was a frame
+//                               earlier (paramGetValueAtTime); fails if a
+//                               frame it didn't ask for can be fetched.
 //   org.puke.test.Generator     General with no inputs: puke should refuse it.
 //   org.puke.test.ByteOnly      8-bit only: puke should refuse it.
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -806,6 +813,91 @@ OfxStatus byteOnlyMain(const char* action, const void* handle, OfxPropertySetHan
     return kOfxStatReplyDefault;
 }
 
+// ================================================================ Echo
+
+// The frames Echo reads at `t`: t - spread to t + spread, inside the
+// Source's frame range.
+bool echoRange(OfxImageEffectHandle e, OfxTime t, double& from, double& to) {
+    int spread = 0;
+    if (gParam->paramGetValueAtTime(param(e, "spread"), t, &spread) != kOfxStatOK) return false;
+    OfxImageClipHandle c;
+    OfxPropertySetHandle props;
+    if (gEffect->clipGetHandle(e, kOfxImageEffectSimpleSourceClipName, &c, &props) != kOfxStatOK) return false;
+    double range[2] = {0, 0};
+    gProp->propGetDoubleN(props, kOfxImageEffectPropFrameRange, 2, range);
+    from = std::max(t - spread, range[0]);
+    to = std::min(t + spread, range[1]);
+    return true;
+}
+
+OfxStatus echoRender(OfxImageEffectHandle e, OfxPropertySetHandle in) {
+    OfxTime t;
+    OfxRectI w;
+    renderArgs(in, t, w);
+    double from, to, scale = 0;
+    if (!echoRange(e, t, from, to)) return fail(e, "no frame range");
+    if (gParam->paramGetValueAtTime(param(e, "scale"), t - 1, &scale) != kOfxStatOK) return kOfxStatFailed;
+
+    Img dst;
+    if (!dst.fetch(e, kOfxImageEffectOutputClipName, t)) return fail(e, "no output image");
+    {
+        Img extra;  // one past what it asked for
+        if (extra.fetch(e, kOfxImageEffectSimpleSourceClipName, to + 1)) return fail(e, "got a frame it didn't ask for");
+    }
+    OfxImageClipHandle c;
+    gEffect->clipGetHandle(e, kOfxImageEffectSimpleSourceClipName, &c, nullptr);
+    OfxRectD rod;
+    if (gEffect->clipGetRegionOfDefinition(c, from, &rod) != kOfxStatOK) return fail(e, "no region of definition");
+
+    const int n = static_cast<int>(to - from) + 1;
+    for (int y = w.y1; y < w.y2; ++y)
+        for (int x = w.x1; x < w.x2; ++x) std::memset(dst.at(x, y), 0, 4 * sizeof(float));
+    for (int i = 0; i < n; ++i) {
+        Img src;
+        if (!src.fetch(e, kOfxImageEffectSimpleSourceClipName, from + i))
+            return fail(e, "no source image at " + std::to_string(from + i));
+        for (int y = w.y1; y < w.y2; ++y)
+            for (int x = w.x1; x < w.x2; ++x) {
+                if (!src.inside(x, y)) continue;
+                float* d = dst.at(x, y);
+                const float* s = src.at(x, y);
+                for (int k = 0; k < 3; ++k) d[k] += s[k] * float(scale) / n;
+                d[3] += s[3] / n;
+            }
+    }
+    return kOfxStatOK;
+}
+
+OfxStatus echoMain(const char* action, const void* handle, OfxPropertySetHandle in, OfxPropertySetHandle out) {
+    auto e = static_cast<OfxImageEffectHandle>(const_cast<void*>(handle));
+    if (!std::strcmp(action, kOfxActionDescribe)) {
+        describeCommon(e, "Test Echo", kOfxImageEffectContextFilter, kOfxBitDepthFloat,
+                       kOfxImageEffectRenderInstanceSafe, 1);
+        gProp->propSetInt(effectProps(e), kOfxImageEffectPropTemporalClipAccess, 0, 1);
+        return kOfxStatOK;
+    }
+    if (!std::strcmp(action, kOfxImageEffectActionDescribeInContext)) {
+        defineClip(e, kOfxImageEffectOutputClipName, kOfxImageComponentRGBA);
+        OfxPropertySetHandle src = defineClip(e, kOfxImageEffectSimpleSourceClipName, kOfxImageComponentRGBA);
+        gProp->propSetInt(src, kOfxImageEffectPropTemporalClipAccess, 0, 1);
+        OfxPropertySetHandle p = defineParam(e, kOfxParamTypeInteger, "spread");
+        gProp->propSetInt(p, kOfxParamPropDefault, 0, 1);
+        p = defineParam(e, kOfxParamTypeDouble, "scale");
+        gProp->propSetDouble(p, kOfxParamPropDefault, 0, 1.0);
+        return kOfxStatOK;
+    }
+    if (!std::strcmp(action, kOfxImageEffectActionGetFramesNeeded)) {
+        OfxTime t;
+        gProp->propGetDouble(in, kOfxPropTime, 0, &t);
+        double range[2];
+        if (!echoRange(e, t, range[0], range[1])) return kOfxStatFailed;
+        gProp->propSetDoubleN(out, "OfxImageClipPropFrameRange_Source", 2, range);
+        return kOfxStatOK;
+    }
+    if (!std::strcmp(action, kOfxImageEffectActionRender)) return echoRender(e, in);
+    return kOfxStatReplyDefault;
+}
+
 OfxPlugin plugins[] = {
     {kOfxImageEffectPluginApi, 1, "org.puke.test.Gain", 1, 0, setHost, gainMain},
     {kOfxImageEffectPluginApi, 1, "org.puke.test.Shift", 1, 2, setHost, shiftMain},
@@ -817,6 +909,7 @@ OfxPlugin plugins[] = {
     {kOfxImageEffectPluginApi, 1, "org.puke.test.Point", 1, 0, setHost, pointMain},
     {kOfxImageEffectPluginApi, 1, "org.puke.test.Stall", 1, 0, setHost, stallMain},
     {kOfxImageEffectPluginApi, 1, "org.puke.test.Marker", 1, 0, setHost, markerMain},
+    {kOfxImageEffectPluginApi, 1, "org.puke.test.Echo", 1, 0, setHost, echoMain},
 };
 
 }  // namespace

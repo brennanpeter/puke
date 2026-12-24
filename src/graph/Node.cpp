@@ -12,19 +12,46 @@ std::atomic<std::uint64_t> nextNodeId{1};
 thread_local const Node* boundNode = nullptr;
 thread_local const ParamMap* boundParams = nullptr;
 thread_local std::span<const ImageInfo* const> boundInputs;
+thread_local const CurveMap* boundCurves = nullptr;
+thread_local std::span<const InputAtFrame> boundOtherFrames;
 }  // namespace
 
-ParamScope::ParamScope(const Node& node, const ParamMap& params, std::span<const ImageInfo* const> inputInfos)
-    : prevNode_(boundNode), prevParams_(boundParams), prevInputs_(boundInputs) {
+ParamScope::ParamScope(const Node& node, const ParamMap& params, std::span<const ImageInfo* const> inputInfos,
+                       const CurveMap* curves, std::span<const InputAtFrame> otherFrames)
+    : prevNode_(boundNode), prevParams_(boundParams), prevInputs_(boundInputs), prevCurves_(boundCurves),
+      prevOtherFrames_(boundOtherFrames) {
     boundNode = &node;
     boundParams = &params;
     boundInputs = inputInfos;
+    boundCurves = curves;
+    boundOtherFrames = otherFrames;
 }
 
 ParamScope::~ParamScope() {
     boundNode = prevNode_;
     boundParams = prevParams_;
     boundInputs = prevInputs_;
+    boundCurves = prevCurves_;
+    boundOtherFrames = prevOtherFrames_;
+}
+
+namespace {
+const InputAtFrame* findOtherFrame(const Node* node, int index, double frame) {
+    if (boundNode != node) return nullptr;
+    for (const InputAtFrame& f : boundOtherFrames)
+        if (f.index == index && f.frame == frame) return &f;
+    return nullptr;
+}
+}  // namespace
+
+const Image* Node::inputAt(int index, double frame) const {
+    const InputAtFrame* f = findOtherFrame(this, index, frame);
+    return f ? f->image : nullptr;
+}
+
+const ImageInfo* Node::inputInfoAt(int index, double frame) const {
+    const InputAtFrame* f = findOtherFrame(this, index, frame);
+    return f ? f->info : nullptr;
 }
 
 const ImageInfo& Node::inputInfo(int index) const {
@@ -86,6 +113,17 @@ std::optional<ParamValue> Node::valueAt(const std::string& key, double frame) co
     if (const Curve* c = curve(key)) return c->valueAt(frame);
     auto it = params_->find(key);
     if (it == params_->end()) return std::nullopt;
+    return it->second;
+}
+
+std::optional<ParamValue> Node::paramAt(const std::string& key, double frame) const {
+    if (boundNode != this) return valueAt(key, frame);
+    if (boundCurves) {
+        auto c = boundCurves->find(key);
+        if (c != boundCurves->end()) return c->second.valueAt(frame);
+    }
+    auto it = boundParams->find(key);
+    if (it == boundParams->end()) return std::nullopt;
     return it->second;
 }
 
