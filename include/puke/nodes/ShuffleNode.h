@@ -31,6 +31,7 @@ public:
     using Node::Node;
 
     const char* typeName() const override { return "Shuffle"; }
+    bool dependsOnFrame() const override { return false; }
     std::vector<ParamSpec> paramSpecs() const override;
     int maxInputs() const override { return 2; }
     bool inputOptional(int index) const override { return index == 1; }

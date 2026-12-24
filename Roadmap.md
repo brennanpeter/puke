@@ -51,7 +51,10 @@ Key decisions:
   pool, `--threads` flag; output identical for any thread count or tile
   size.
 - [x] **Tile cache**: memory-bounded LRU keyed on node hash and tile; off by
-  default; Read invalidates on file changes.
+  default; Read invalidates on file changes. Nodes whose output doesn't
+  change with the frame by itself (every built-in node; not OFX plugins)
+  leave the frame out of their key, so the still parts of a comp are
+  rendered once, not on every frame.
 - [x] **Python bindings** (pybind11, `import puke`): graphs, nodes and
   parameters, rendering, Write execution, tile cache; images readable from
   numpy without copying. Optional in the build. Node types are created by

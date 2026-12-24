@@ -418,6 +418,12 @@ static void testWriteIsPassThrough() {
     CHECK(img.pixel(-1, -1)[0] == 0.0f);
 }
 
+static std::string frameName(const std::string& base, int frame) {
+    char buf[16];
+    std::snprintf(buf, sizeof buf, ".%04d.exr", frame);
+    return base + buf;
+}
+
 static void testCacheSeesFileChanges() {
     // Overwriting a file invalidates its cached pixels, even at the same path.
     const std::string path = tmp("cached.exr");
@@ -437,6 +443,29 @@ static void testCacheSeesFileChanges() {
     fs::last_write_time(path, fs::last_write_time(path) + std::chrono::seconds(2));
     CHECK_NEAR(e.render(read, {}, region).pixel(3, 2)[1], testValue(3, 2, 1, 7));
     CHECK(e.lastStats().tilesComputed == 1);
+
+    // A sequence's frames are different files, so each frame reads its own,
+    // even though Read leaves the frame itself out of its cache key; held
+    // frames (past the last) read the last file, so they share its tiles.
+    // The files are the same size, uncompressed, and given the same time, so
+    // only the path tells them apart.
+    test::ExrOptions o;
+    o.compression = "none";
+    for (int f : {1, 2}) test::writeImage(tmp(frameName("flat", f)), o, [f](int, int, int) { return float(f); });
+    fs::last_write_time(tmp(frameName("flat", 2)), fs::last_write_time(tmp(frameName("flat", 1))));
+    CHECK(fs::file_size(tmp(frameName("flat", 1))) == fs::file_size(tmp(frameName("flat", 2))));
+    auto& seq = g.create<ReadNode>("Seq");
+    seq.setParam("file", tmp("flat.####.exr"));
+    seq.setParam("first", 1);
+    seq.setParam("last", 2);
+    const Box px{0, 0, 1, 1};
+    CHECK(e.render(seq, {1.0}, px).pixel(0, 0)[0] == 1.0f);
+    CHECK(e.render(seq, {2.0}, px).pixel(0, 0)[0] == 2.0f);
+    CHECK(e.lastStats().tilesComputed == 1);
+    CHECK(e.render(seq, {1.0}, px).pixel(0, 0)[0] == 1.0f);
+    CHECK(e.lastStats().tilesComputed == 0);
+    CHECK(e.render(seq, {5.0}, px).pixel(0, 0)[0] == 2.0f);
+    CHECK(e.lastStats().tilesComputed == 0);
 }
 
 // ---------------------------------------------------------------- color

@@ -21,6 +21,7 @@ public:
     using Node::Node;
 
     const char* typeName() const override { return "Backdrop"; }
+    bool dependsOnFrame() const override { return false; }
     std::vector<ParamSpec> paramSpecs() const override;
 
     ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const>) const override { return {}; }

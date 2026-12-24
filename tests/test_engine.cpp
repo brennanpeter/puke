@@ -17,6 +17,7 @@
 #include "puke/engine/ThreadPool.h"
 #include "puke/engine/TileCache.h"
 #include "puke/graph/Graph.h"
+#include "puke/nodes/Registry.h"
 
 using namespace puke;
 
@@ -671,9 +672,66 @@ static void testCacheRecomputesOnlyDownstreamOfAnEdit() {
     e.render(cg.blur, {}, kFormat);
     CHECK(cg.c1.computeCalls == 0 && cg.add.computeCalls > 0);
 
-    // So does the frame: nothing is shared between frames.
+    // So does the frame, for nodes that may depend on it (these test nodes
+    // don't say otherwise): nothing is shared between frames.
     e.render(cg.blur, {2.0}, kFormat);
     CHECK(e.lastStats().tilesFromCache == 0);
+}
+
+// Built-in nodes don't depend on the frame by themselves, so a still part
+// of a comp is rendered once and reused on every frame; animation, or a
+// node upstream that does depend on the frame, still makes frames differ.
+static void testStillNodesShareTilesAcrossFrames() {
+    Graph g;
+    Node& bg = g.add(createNode("Constant", "BG"));
+    Node& soft = g.add(createNode("Blur", "Soft"));
+    Node& fade = g.add(createNode("Grade", "Fade"));
+    g.connect(bg, soft, 0);
+    g.connect(soft, fade, 0);
+    bg.setParam("color", Color{0.5f, 0.25f, 0.125f, 1.0f});
+    soft.setParam("size", Vec2{8, 8});
+    fade.setParam("multiply", 2.0);
+    Engine e(EngineOptions{.threads = 4, .tileSize = 16, .cacheBytes = 64 << 20});
+    auto at = [](double frame) {
+        RenderContext ctx;
+        ctx.frame = frame;
+        ctx.format = {64, 32};
+        return ctx;
+    };
+    const Image first = e.render(fade, at(1), kFormat);
+    CHECK(e.lastStats().tilesComputed > 0);
+    for (double frame : {2.0, 1001.0, 7.5}) {
+        const Image later = e.render(fade, at(frame), kFormat);
+        CHECK(e.lastStats().tilesComputed == 0 && e.lastStats().nodesComputed == 0);
+        CHECK(samePixels(first, later));
+    }
+
+    // Animating Fade's mix: Fade differs per frame, its input still doesn't.
+    Curve mix;
+    mix.setKey(1, 0.0, Curve::Interp::Linear);
+    mix.setKey(11, 1.0, Curve::Interp::Linear);
+    fade.setCurve("mix", mix);
+    Engine fresh(EngineOptions{.threads = 1});
+    for (double frame : {1.0, 6.0, 11.0}) {
+        const Image img = e.render(fade, at(frame), kFormat);
+        CHECK(e.lastStats().tilesComputed > 0 && e.lastStats().nodesComputed == 1);  // only Fade
+        CHECK(samePixels(img, fresh.render(fade, at(frame), kFormat)));
+    }
+    CHECK(!samePixels(e.render(fade, at(1), kFormat), e.render(fade, at(11), kFormat)));
+    // Past the last key the curve holds, so frames there share tiles again.
+    e.render(fade, at(20), kFormat);
+    e.render(fade, at(30), kFormat);
+    CHECK(e.lastStats().tilesComputed == 0);
+
+    // A node that may depend on the frame (the default) feeding a still one:
+    // both differ per frame.
+    auto& clock = g.create<test::SourceNode>("Clock", kFormat, kRGBA, [](int, int, int) { return 1.0f; }, kFormat);
+    Node& grade = g.add(createNode("Grade", "AfterClock"));
+    g.connect(clock, grade, 0);
+    e.render(grade, at(1), kFormat);
+    clock.resetProbe();
+    e.render(grade, at(2), kFormat);
+    CHECK(clock.computeCalls > 0 && e.lastStats().nodesComputed == 2);
 }
 
 static void testCacheKeepsNodesApart() {
@@ -888,6 +946,7 @@ int main() {
         testTileCacheLru();
         testCacheReusesTiles();
         testCacheRecomputesOnlyDownstreamOfAnEdit();
+        testStillNodesShareTilesAcrossFrames();
         testCacheKeepsNodesApart();
         testCacheLimits();
         testSnapshotsAreFrozen();

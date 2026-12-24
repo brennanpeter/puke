@@ -23,6 +23,7 @@ public:
     using Node::Node;
 
     const char* typeName() const override { return "Constant"; }
+    bool dependsOnFrame() const override { return false; }
     std::vector<ParamSpec> paramSpecs() const override;
 
     ImageInfo computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const override;
