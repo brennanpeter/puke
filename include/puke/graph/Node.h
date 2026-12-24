@@ -27,7 +27,8 @@ namespace puke {
 inline constexpr const char* kDefaultFloatColorSpace = "Linear Rec.709 (sRGB)";
 
 // Everything a render request needs besides the region.
-// Time is a double so retiming and motion blur can sample sub-frames later.
+// Time is a double: motion blur (TimeBlur) renders inputs between frames,
+// where curves are evaluated as they are at that time.
 struct RenderContext {
     double frame = 1.0;
     // The project's format: what generators (nodes with nothing to read

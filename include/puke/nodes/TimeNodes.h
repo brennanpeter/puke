@@ -79,4 +79,42 @@ public:
     Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const override;
 };
 
+// Motion blur: averages its input over the shutter, at `samples` times
+// spread evenly across it (each the middle of an equal slice). Anything
+// animated upstream (a Transform, a Roto shape, a Tracker's match-move) is
+// evaluated at each of those times, so it smears along its motion.
+//
+// A Read gives its nearest whole frame at a time between frames, so a plate
+// upstream holds still as long as every sample rounds to the frame being
+// rendered: a shutter up to 1 centred, or up to 0.5 starting or ending
+// there. Beyond that it shows two frames at once; plates have their own
+// motion blur, so it's usually best to blur only what's animated, before
+// merging it over the plate.
+//
+// Parameters:
+//   samples         (int, 10)          times averaged; more is smoother and slower
+//   shutter         (double, 0.5)      how long the shutter is open, in frames
+//   shutter_offset  (choice, centred)  where it's open: centred on the frame,
+//                                      starting at it, or ending at it
+//
+// The output covers every sample's data window, with the current frame's
+// channels and display window; a channel a sample lacks counts as zero
+// there.
+class TimeBlurNode : public Node {
+public:
+    std::string description() const override {
+        return "Motion blur: averages its input over the shutter, so anything animated upstream smears along its motion.";
+    }
+    using Node::Node;
+
+    const char* typeName() const override { return "TimeBlur"; }
+    bool dependsOnFrame() const override { return false; }
+    std::vector<ParamSpec> paramSpecs() const override;
+    int maxInputs() const override { return 1; }
+
+    std::vector<double> inputFrames(const RenderContext& ctx, int index) const override;
+    ImageInfo computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const override;
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const override;
+};
+
 }  // namespace puke

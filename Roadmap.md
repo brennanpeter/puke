@@ -131,6 +131,12 @@ Key decisions:
 - [x] **Time nodes**: TimeOffset (shows its input `offset` frames later),
   FrameHold (one frame on every frame; puke_gui starts it on the current
   frame) and FrameBlend (averages frames f - before to f + after).
+- [x] **Motion blur (TimeBlur)**: averages its input at `samples` times
+  across the shutter (`shutter` frames long, centred on the frame,
+  starting or ending at it), so anything animated upstream smears along
+  its motion. A Read between frames gives the nearest one, so a plate
+  holds still. In one render, frames where an input has the same cache key
+  are rendered once (a plate's samples that fall on one file).
 - [x] **OFX 1.5 Draw suite**: overlays a plugin gives as OverlayInteractV2
   draw with the Draw suite (lines, shapes, text) onto a QPainter, so they
   show without OpenGL; puke prefers them to a plugin's OpenGL overlay.
@@ -218,8 +224,10 @@ screen plate.
 - Camera tracker: solve a moving camera from a plate (2D feature
   tracks, then a 3D camera solve), so elements comped over a plate can
   follow its camera move. Builds on the Tracker.
-- Sub-frame sampling for motion blur and retiming (curves already
-  evaluate at any time).
+- Retime: a speed or frame curve, showing the input between frames as
+  the nearest frame or a blend of the two either side (TimeBlur does the
+  sub-frame sampling already). Motion blur built into Transform and
+  Roto, rendering the input once rather than at every sample.
 - Roto: per-point feather, motion blur, open strokes (paint).
 - Deep compositing.
 - GPU backend behind the existing pixel-math interface.
@@ -239,7 +247,6 @@ Smaller items already marked in the code:
 - **Read**: opens the file again for every band of rows it reads (once
   per 64 rows), and reads whole rows however narrow the region asked for.
   An open-file cache would save the opens (`ReadNode.cpp`).
-- **Read**: frames are sampled at the nearest whole frame (`ReadNode.cpp`).
 - **Read**: deep images aren't supported yet (`ReadNode.cpp`).
 - **Write**: an offset data window can't be written to PNG or JPEG; should
   pad or crop to the display window (`WriteNode.cpp`).
