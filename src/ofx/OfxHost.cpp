@@ -22,6 +22,7 @@
 #include "OfxInternal.h"
 #include "ofxInteract.h"  // first: the OFX headers below need ofxCore.h
 
+#include "ofxDrawSuite.h"
 #include "ofxMemory.h"
 #include "ofxMessage.h"
 #include "ofxMultiThread.h"
@@ -771,6 +772,7 @@ const void* fetchSuite(OfxPropertySetHandle, const char* name, int version) {
     if (n == kOfxMessageSuite && version == 1) return &messageSuiteV1;
     if (n == kOfxMessageSuite && version == 2) return &messageSuiteV2;
     if (n == kOfxInteractSuite && version == 1) return interactSuite();
+    if (n == kOfxDrawSuite && version == 1) return drawSuite();
     return nullptr;  // progress, timeline, parametric params...: not hosted
 }
 
@@ -787,7 +789,7 @@ OfxHost* host() {
         p.setInts(kOfxPropVersion, {0, 1, 0});
         p.setString(kOfxPropVersionLabel, 0, "0.1.0");
         p.setInt(kOfxImageEffectHostPropIsBackground, 0, 1);
-        p.setInt(kOfxImageEffectPropSupportsOverlays, 0, 1);  // drawn with OpenGL by a GUI (Overlay)
+        p.setInt(kOfxImageEffectPropSupportsOverlays, 0, 1);  // drawn by a GUI (Overlay), OpenGL or Draw suite
         p.setInt(kOfxImageEffectPropSupportsMultiResolution, 0, 0);
         p.setInt(kOfxImageEffectPropSupportsTiles, 0, 1);
         p.setInt(kOfxImageEffectPropTemporalClipAccess, 0, 0);

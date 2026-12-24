@@ -52,8 +52,8 @@ static void testDiscovery() {
     std::vector<std::string> ids;
     for (const auto& p : plugins) ids.push_back(p.identifier);
     for (const char* id : {"org.puke.test.ByteOnly", "org.puke.test.Coords", "org.puke.test.Gain", "org.puke.test.Generator",
-                           "org.puke.test.MaskMultiply", "org.puke.test.Point", "org.puke.test.Shift", "org.puke.test.Stall",
-                           "org.puke.test.Transition"})
+                           "org.puke.test.Marker", "org.puke.test.MaskMultiply", "org.puke.test.Point", "org.puke.test.Shift",
+                           "org.puke.test.Stall", "org.puke.test.Transition"})
         CHECK(std::find(ids.begin(), ids.end(), id) != ids.end());
     CHECK(std::is_sorted(ids.begin(), ids.end()));
     for (const auto& p : plugins)
@@ -400,6 +400,82 @@ static void testOverlay() {
     CHECK(r[0] == 0 && r[1] == 4 && r[2] == 40 && r[3] == 28);
 }
 
+// OFX 1.5 overlays drawn with the Draw suite: preferred over the plugin's
+// OpenGL one, drawing through a Painter in canonical coordinates, with the
+// suite refusing bad arguments and contexts from earlier draws.
+struct RecordingPainter : ofx::Painter {
+    struct Call {
+        std::string what;
+        Colour colour;
+        float width;
+        Stipple stipple;
+        Primitive primitive;
+        std::vector<Point> points;
+        std::string text;
+        int align;
+    };
+    std::vector<Call> calls;
+    Colour colour{1, 1, 1, 1};
+    float width = 0;
+    Stipple stipple = Stipple::Solid;
+    void setColour(const Colour& c) override { colour = c; }
+    void setLineWidth(float w) override { width = w; }
+    void setLineStipple(Stipple s) override { stipple = s; }
+    void draw(Primitive p, const std::vector<Point>& pts) override {
+        calls.push_back({"draw", colour, width, stipple, p, pts, {}, 0});
+    }
+    void drawText(const std::string& t, Point at, int align) override {
+        calls.push_back({"text", colour, width, stipple, Primitive::Lines, {at}, t, align});
+    }
+};
+
+static void testDrawSuite() {
+    Graph g;
+    auto& src = source(g);
+    Node& marker = ofxNode(g, "org.puke.test.Marker", "Marker1");
+    g.connect(src, marker, 0);
+    Node& point = ofxNode(g, "org.puke.test.Point", "Point1");
+    g.connect(src, point, 0);
+    auto overlay = ofx::Overlay::create(marker);
+    CHECK(overlay && overlay->usesDrawSuite());
+    CHECK(!ofx::Overlay::create(point)->usesDrawSuite());  // OpenGL only
+    if (!overlay) return;
+
+    ofx::Overlay::View view;
+    view.flipY = kFormat.y0 + kFormat.y1;
+    view.time = 1;
+    using P = ofx::Painter;
+    auto drawn = [&] {
+        RecordingPainter painter;
+        overlay->draw(view, painter);
+        return painter.calls;
+    };
+    auto calls = drawn();
+    CHECK(calls.size() == 4);
+    if (calls.size() != 4) return;
+    // The point is canonical (20, 20); the plugin's own coordinates come through.
+    CHECK(calls[0].primitive == P::Primitive::Rectangle && calls[0].colour == (P::Colour{1, 1, 1, 1}));
+    CHECK(calls[0].points.size() == 2 && calls[0].points[0].x == 17 && calls[0].points[1].y == 23);
+    CHECK(calls[1].primitive == P::Primitive::LineStrip && calls[1].points.size() == 3);
+    CHECK(calls[1].colour == (P::Colour{1, 0, 0, 1}) && calls[1].width == 2 && calls[1].stipple == P::Stipple::Dash);
+    CHECK(calls[1].points[2].x == 30 && calls[1].points[2].y == 30);
+    CHECK(calls[2].primitive == P::Primitive::Ellipse && calls[2].stipple == P::Stipple::Solid);
+    CHECK(calls[3].what == "text" && calls[3].text == "checks ok");
+    if (calls[3].text != "checks ok") std::fprintf(stderr, "  the plugin says: %s\n", calls[3].text.c_str());
+    CHECK(calls[3].align == (P::Left | P::Right | P::Baseline) && calls[3].points[0].y == 8);
+
+    // A pen event between draws tries the last draw's context, which must
+    // fail; the next draw reports it.
+    CHECK(!overlay->penDown(view, 0, 0));
+    calls = drawn();
+    CHECK(calls.size() == 4 && calls.back().text == "checks ok");
+
+    // Drawn the OpenGL way, with no painter, a Draw suite overlay gets no
+    // context: it draws nothing (and nothing crashes).
+    overlay->draw(view);
+    CHECK(drawn().size() == 4);
+}
+
 // Parameter interacts: the plugin's sizes, pen events in the area's pixels
 // (y down here, up for the plugin), and values it sets going to the edit
 // callback (or onto the node).
@@ -534,6 +610,7 @@ int main() {
         testGenerator();
         testRenderScale();
         testOverlay();
+        testDrawSuite();
         testParamInteract();
         testCancel();
         testCacheAndProjects();
