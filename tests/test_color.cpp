@@ -2,11 +2,13 @@
 // ColorSpace node. Expected values come from published references, not from
 // puke itself.
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 
 #include "TestUtil.h"
@@ -125,6 +127,49 @@ static void testChannelsAndAlpha() {
     for (float& v : std::span(two.data(), 6)) v = 0.5f;
     ColorConfig::builtin()->convert(two, "sRGB - Texture", "Linear Rec.709 (sRGB)", {1, 0, 2, 1});
     CHECK(two.pixel(0, 0)[0] == 0.5f && close(two.pixel(1, 0)[0], 0.214041f));
+}
+
+static void testChromaticities() {
+    using XY = ColorConfig::Chromaticities;
+    const XY rec709{0.64f, 0.33f, 0.30f, 0.60f, 0.15f, 0.06f, 0.3127f, 0.3290f};
+    const XY ap1{0.713f, 0.293f, 0.165f, 0.830f, 0.128f, 0.044f, 0.32168f, 0.33767f};
+    const XY p3{0.680f, 0.320f, 0.265f, 0.690f, 0.150f, 0.060f, 0.3127f, 0.3290f};
+    const auto c = ColorConfig::builtin();
+    CHECK(c->chromaticities("Linear Rec.709 (sRGB)") == rec709);
+    CHECK(c->chromaticities("ACEScg") == ap1 && c->chromaticities("scene_linear") == ap1);  // roles resolve
+    CHECK(c->chromaticities("ACES2065-1").has_value());
+    // Only linear spaces: ACEScct has ACEScg's primaries but a log curve.
+    for (const char* name : {"ACEScct", "sRGB - Texture", "matte_paint", "Raw", "sRGB - Display", "nope", ""})
+        CHECK(!c->chromaticities(name));
+
+    CHECK(c->colorSpaceWithChromaticities(ap1) == std::optional<std::string>("ACEScg"));
+    XY near = rec709;
+    near[0] += 0.001f;  // files round them
+    CHECK(c->colorSpaceWithChromaticities(near) == std::optional<std::string>("Linear Rec.709 (sRGB)"));
+    near[0] += 0.002f;
+    CHECK(!c->colorSpaceWithChromaticities(near));
+    CHECK(!c->colorSpaceWithChromaticities(p3));  // known, but the built-in config has no P3 space
+
+    // A config that has them (as the ACES studio configs do).
+    const std::string path = (g_dir / "wide.ocio").string();
+    std::ofstream(path) << R"(ocio_profile_version: 2
+roles:
+  scene_linear: Linear Rec.2020
+  default: Linear Rec.2020
+file_rules:
+  - !<Rule> {name: Default, colorspace: default}
+displays:
+  d:
+    - !<View> {name: v, colorspace: Linear Rec.2020}
+colorspaces:
+  - !<ColorSpace> {name: Linear Rec.2020}
+  - !<ColorSpace> {name: Linear P3-D65}
+)";
+    const auto wide = ColorConfig::fromFile(path);
+    CHECK(wide->colorSpaceWithChromaticities(p3) == std::optional<std::string>("Linear P3-D65"));
+    CHECK(wide->chromaticities("scene_linear") ==
+          (XY{0.708f, 0.292f, 0.170f, 0.797f, 0.131f, 0.046f, 0.3127f, 0.3290f}));
+    CHECK(!wide->colorSpaceWithChromaticities(ap1));
 }
 
 static void testConfigFiles() {
@@ -265,6 +310,7 @@ int main() {
         testBuiltinConfig();
         testKnownValues();
         testChannelsAndAlpha();
+        testChromaticities();
         testConfigFiles();
         testDisplays();
         testColorSpaceNode();

@@ -1,6 +1,7 @@
 #include "puke/color/ColorConfig.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -325,6 +326,42 @@ std::string ColorConfig::resolve(const std::string& name) const {
     std::string known;
     for (const auto& n : colorSpaces()) known += (known.empty() ? "" : ", ") + n;
     throw Error("unknown color space '" + name + "' in OCIO config '" + impl_->source + "' (known: " + known + ")");
+}
+
+namespace {
+
+// The linear color spaces puke knows the chromaticities of, by their ACES
+// studio config names. Only linear ones: a file's chromaticities say nothing
+// about its encoding, so Read's "auto" must not choose a log or display one.
+struct KnownPrimaries {
+    const char* colorspace;
+    ColorConfig::Chromaticities xy;
+};
+constexpr KnownPrimaries kKnownPrimaries[] = {
+    {"Linear Rec.709 (sRGB)", {0.64f, 0.33f, 0.30f, 0.60f, 0.15f, 0.06f, 0.3127f, 0.3290f}},
+    {"ACEScg", {0.713f, 0.293f, 0.165f, 0.830f, 0.128f, 0.044f, 0.32168f, 0.33767f}},
+    {"ACES2065-1", {0.7347f, 0.2653f, 0.0f, 1.0f, 0.0001f, -0.077f, 0.32168f, 0.33767f}},
+    {"Linear P3-D65", {0.680f, 0.320f, 0.265f, 0.690f, 0.150f, 0.060f, 0.3127f, 0.3290f}},
+    {"Linear Rec.2020", {0.708f, 0.292f, 0.170f, 0.797f, 0.131f, 0.046f, 0.3127f, 0.3290f}},
+};
+
+}  // namespace
+
+std::optional<ColorConfig::Chromaticities> ColorConfig::chromaticities(const std::string& name) const {
+    if (!has(name)) return std::nullopt;
+    const std::string resolved = resolve(name);
+    for (const auto& known : kKnownPrimaries)
+        if (has(known.colorspace) && resolve(known.colorspace) == resolved) return known.xy;
+    return std::nullopt;
+}
+
+std::optional<std::string> ColorConfig::colorSpaceWithChromaticities(const Chromaticities& xy) const {
+    for (const auto& known : kKnownPrimaries) {
+        bool same = true;
+        for (int i = 0; i < 8; ++i) same = same && std::fabs(xy[i] - known.xy[i]) < 0.002f;
+        if (same && has(known.colorspace)) return std::string(known.colorspace);
+    }
+    return std::nullopt;
 }
 
 std::vector<std::string> ColorConfig::displays() const {

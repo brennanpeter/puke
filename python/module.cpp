@@ -39,6 +39,7 @@
 #include "puke/engine/Engine.h"
 #include "puke/engine/Snapshot.h"
 #include "puke/graph/Graph.h"
+#include "puke/nodes/ReadNode.h"
 #include "puke/nodes/Registry.h"
 #include "puke/nodes/WriteNode.h"
 #include "puke/project/Project.h"
@@ -571,6 +572,21 @@ Values are bool, int, float, str, or a sequence of 2 (Vec2) or 4 (Color) numbers
                 return write->execute(engine.engine, context(*n.graph, frame));
             },
             "engine"_a, "frame"_a = 1.0, "Write nodes only: renders and writes one frame. Returns the path written.")
+        .def(
+            "auto_colorspace",
+            [](const NodeRef& n, double frame) -> py::object {
+                const auto* read = dynamic_cast<const puke::ReadNode*>(&n.get());
+                if (!read) return py::none();
+                const auto chosen = read->autoColorSpace(context(*n.graph, frame));
+                if (!chosen) return py::none();
+                py::dict d;
+                d["colorspace"] = chosen->colorspace;
+                d["reason"] = chosen->reason;
+                return d;
+            },
+            "frame"_a = 1.0,
+            "Read nodes with colorspace \"auto\": what auto chose for the file at `frame`, as a dict "
+            "(colorspace, reason). None for other nodes, another colorspace, or no file.")
         .def("__eq__", [](const NodeRef& a, const NodeRef& b) { return a.node == b.node && a.id == b.id; })
         .def("__hash__", [](const NodeRef& n) { return py::hash(py::int_(n.id)); })
         .def("__repr__", [](const NodeRef& n) {

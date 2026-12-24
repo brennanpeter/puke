@@ -632,9 +632,15 @@ def build_server(session: Session) -> MCPServer:
     @mcp.tool()
     def image_info(node: str, frame: float | None = None) -> dict[str, Any]:
         """What a node outputs, without rendering: data window (where pixels are), display window
-        (the frame), channels. Boxes are [x0, y0, x1, y1], y down, x1/y1 exclusive."""
-        i = s.engine.info(s.node(node), frame=s.frame(frame))
-        return {"data_window": list(i.data_window), "display_window": list(i.display_window), "channels": i.channels}
+        (the frame), channels. Boxes are [x0, y0, x1, y1], y down, x1/y1 exclusive. For a Read with
+        colorspace "auto": auto_colorspace, the color space it chose for the file and why."""
+        n, f = s.node(node), s.frame(frame)
+        i = s.engine.info(n, frame=f)
+        out = {"data_window": list(i.data_window), "display_window": list(i.display_window), "channels": i.channels}
+        chosen = n.auto_colorspace(f)
+        if chosen:
+            out["auto_colorspace"] = chosen
+        return out
 
     @mcp.tool(structured_output=False)  # a picture and a note, not JSON
     def view(

@@ -94,15 +94,26 @@ std::string WriteNode::execute(Engine& engine, const Snapshot& snapshot, const R
         throw Error(name() + ": format of '" + path + "' cannot store an offset data window");
     }
 
+    // Out of the working space. "auto" goes by the data type the format
+    // actually stores, which may differ from the one asked for; float files
+    // get the project's float color space, as Read's auto reads them back in.
+    const std::string chosen = param<std::string>("colorspace", "auto");
+    auto outputSpace = [&](bool storedFloat) {
+        if (chosen != "auto") return chosen;
+        return storedFloat ? ctx.floatColorSpace : std::string("matte_paint");
+    };
+
+    // EXRs say which primaries they're in, so other software (and Read's
+    // auto) reads them in the right color space. EXR stores every data type
+    // puke offers as half or float.
+    if (std::string(out->format_name()) == "openexr") {
+        if (auto xy = ColorConfig::current()->chromaticities(outputSpace(true)))
+            spec.attribute("chromaticities", OIIO::TypeDesc(OIIO::TypeDesc::FLOAT, 8), xy->data());
+    }
+
     bool ok = out->open(tmpPath, spec);
     if (ok) {
-        // Out of the working space. "auto" goes by the data type the format
-        // actually stores, which may differ from the one asked for; float
-        // files get the project's float color space, as Read's auto reads
-        // them back in.
-        std::string colorspace = param<std::string>("colorspace", "auto");
-        if (colorspace == "auto")
-            colorspace = out->spec().format.is_floating_point() ? ctx.floatColorSpace : "matte_paint";
+        const std::string colorspace = outputSpace(out->spec().format.is_floating_point());
         try {
             ColorConfig::current()->convert(img, "scene_linear", colorspace, info.dataWindow);
         } catch (const Error& e) {

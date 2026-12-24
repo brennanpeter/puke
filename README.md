@@ -28,7 +28,8 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   EXR's chromaticities when it has them; float files that don't say are
   linear Rec.709 (Blender, Houdini and most footage), or whatever the
   project settings say (ACEScg for files from an ACES pipeline). The Read
-  shows what auto chose.
+  shows what auto chose. Write tags the EXRs it writes with their
+  primaries, so they read back (here and elsewhere) in the right space.
 - **Animation**: keyframes on every parameter (smooth, linear or
   constant, with optional key tangents), and a curve editor.
 - **Projects**: text project files (`.puke`, JSON), meant to be easy to
