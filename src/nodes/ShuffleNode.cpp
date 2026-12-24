@@ -1,7 +1,9 @@
 #include "puke/nodes/ShuffleNode.h"
 
 #include <algorithm>
+#include <optional>
 
+#include "Rows.h"
 #include "Specs.h"
 
 namespace puke {
@@ -82,14 +84,28 @@ Image ShuffleNode::compute(const RenderContext&, const Box& region, std::span<co
         else from[c] = {&a, a.channelIndex(s), 0};
     }
 
+    // Channel by channel, along each row: a strided copy, or a fill.
     const int n = static_cast<int>(channels.size());
+    const int w = region.width();
+    RowReader rowsA(a, region.x0, region.x1);
+    std::optional<RowReader> rowsB;
+    if (b) rowsB.emplace(*b, region.x0, region.x1);
     for (int y = region.y0; y < region.y1; ++y) {
-        float* px = out.pixel(region.x0, y);
-        for (int x = region.x0; x < region.x1; ++x, px += n)
-            for (int c = 0; c < n; ++c) {
-                const From& f = from[c];
-                px[c] = f.img ? (f.channel >= 0 ? f.img->at(x, y, f.channel) : 0.0f) : f.constant;
+        const float* rowA = rowsA.row(y);
+        const float* rowB = rowsB ? rowsB->row(y) : nullptr;
+        float* row = out.pixel(region.x0, y);
+        for (int c = 0; c < n; ++c) {
+            const From& f = from[c];
+            float* px = row + c;
+            if (!f.img || f.channel < 0) {
+                const float v = f.img ? 0.0f : f.constant;
+                for (int x = 0; x < w; ++x, px += n) *px = v;
+                continue;
             }
+            const int stride = f.img->numChannels();
+            const float* in = (f.img == &a ? rowA : rowB) + f.channel;
+            for (int x = 0; x < w; ++x, px += n, in += stride) *px = *in;
+        }
     }
     return out;
 }

@@ -734,6 +734,38 @@ static void testStillNodesShareTilesAcrossFrames() {
     CHECK(clock.computeCalls > 0 && e.lastStats().nodesComputed == 2);
 }
 
+// The engine reuses the storage of images it's done with. Reused storage
+// starts zeroed, and renders of different sizes, one after another, match
+// renders on a fresh engine.
+static void testStorageIsReused() {
+    std::vector<float> garbage(1000, 7.0f);
+    const float* where = garbage.data();
+    Image img(Box{0, 0, 4, 3}, kRGBA, std::move(garbage));
+    CHECK(img.data() == where);  // the same buffer, not a new one
+    bool zero = true;
+    for (int y = 0; y < 3; ++y)
+        for (int x = 0; x < 4; ++x)
+            for (int c = 0; c < 4; ++c) zero = zero && img.pixel(x, y)[c] == 0.0f;
+    CHECK(zero);
+    std::vector<float> back = img.releaseStorage();
+    CHECK(back.data() == where && img.region().empty() && img.channels().empty());
+
+    Graph g;
+    auto& src = g.create<test::SourceNode>("Src", Box{-5, -5, 90, 70}, kRGBA,
+                                           [](int x, int y, int c) { return float(x * 3 + y * 5 + c); }, kFormat);
+    auto& add = g.create<AddNode>("Add1");
+    auto& blur = g.create<BlurXNode>("Blur1", 3);
+    g.connect(src, add, 0);
+    g.connect(src, add, 1);
+    g.connect(add, blur, 0);
+    Engine reused(EngineOptions{.threads = 4, .tileSize = 16});
+    for (const Box& region : {Box{-5, -5, 90, 70}, Box{3, 4, 20, 9}, Box{-20, -20, 120, 100}, Box{0, 0, 64, 32}}) {
+        const Image a = reused.render(blur, {}, region);
+        Engine fresh(EngineOptions{.threads = 4, .tileSize = 16});
+        CHECK(samePixels(a, fresh.render(blur, {}, region)));
+    }
+}
+
 static void testCacheKeepsNodesApart() {
     // Two nodes of the same type with identical parameters still have their
     // own tiles, because state outside parameters (here, the pixel function)
@@ -947,6 +979,7 @@ int main() {
         testCacheReusesTiles();
         testCacheRecomputesOnlyDownstreamOfAnEdit();
         testStillNodesShareTilesAcrossFrames();
+        testStorageIsReused();
         testCacheKeepsNodesApart();
         testCacheLimits();
         testSnapshotsAreFrozen();

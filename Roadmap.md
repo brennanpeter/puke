@@ -210,8 +210,10 @@ Smaller items already marked in the code:
   pad or crop to the display window (`WriteNode.cpp`).
 - **Transform**: downscaling by more than about 2× aliases, because the
   filter doesn't widen (`TransformNode.h`).
-- **Merge**: no row-wise fast paths; every read is bounds-checked
-  (`MergeNode.cpp`).
+- **Memory**: the engine reuses its own whole-frame buffers between nodes
+  and renders, but Read allocates fresh ones for every frame it reads
+  (`ReadNode.cpp`), and every render hands its caller a new image.
+  Crop and Transform still read through bounds-checked `Image::at()`.
 - **GUI**: there's no keyboard shortcuts editor.
 - **Animation**: OFX plugins see their parameters at the frame being
   rendered, but paramGetValueAtTime() ignores its time argument. Python's

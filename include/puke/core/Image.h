@@ -30,6 +30,19 @@ public:
         : region_(region),
           channels_(std::move(channels)),
           pixels_(static_cast<std::size_t>(region.area()) * channels_.size(), 0.0f) {}
+    // The same, keeping its pixels in `storage` (whatever its size and
+    // contents: it's resized and zeroed), so a buffer can be reused rather
+    // than allocated again. See releaseStorage().
+    Image(Box region, ChannelList channels, std::vector<float> storage)
+        : region_(region), channels_(std::move(channels)), pixels_(std::move(storage)) {
+        pixels_.assign(static_cast<std::size_t>(region.area()) * channels_.size(), 0.0f);
+    }
+    // Gives up the pixels' storage, for reuse; the image is left empty.
+    std::vector<float> releaseStorage() {
+        region_ = {};
+        channels_.clear();
+        return std::move(pixels_);
+    }
 
     const Box& region() const { return region_; }
     const ChannelList& channels() const { return channels_; }

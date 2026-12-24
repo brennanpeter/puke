@@ -1,10 +1,13 @@
 #include "puke/nodes/MergeNode.h"
 
+#include "Rows.h"
 #include "Specs.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace puke {
@@ -66,6 +69,36 @@ int indexOf(const ChannelList& list, const std::string& name) {
     return it == list.end() ? -1 : static_cast<int>(it - list.begin());
 }
 
+// Where each output channel comes from in A's and B's rows (-1: absent, 0).
+struct Layout {
+    int n, na, nb, aAlpha, bAlpha;
+    const int* ia;
+    const int* ib;
+    float mix;
+};
+
+// One row, `width` pixels, for one operation: made a template so the
+// operation is chosen once per row, not per pixel and channel.
+template <Op op>
+void mergeRow(float* px, const float* A, const float* B, int width, const Layout& l) {
+    for (int x = 0; x < width; ++x, px += l.n, A += l.na, B += l.nb) {
+        const float a = l.aAlpha >= 0 ? A[l.aAlpha] : 0.0f;
+        const float b = l.bAlpha >= 0 ? B[l.bAlpha] : 0.0f;
+        for (int c = 0; c < l.n; ++c) {
+            const float Av = l.ia[c] >= 0 ? A[l.ia[c]] : 0.0f;
+            const float Bv = l.ib[c] >= 0 ? B[l.ib[c]] : 0.0f;
+            px[c] = Bv + (apply(op, Av, Bv, a, b) - Bv) * l.mix;
+        }
+    }
+}
+
+using RowFn = void (*)(float*, const float*, const float*, int, const Layout&);
+template <std::size_t... I>
+constexpr std::array<RowFn, sizeof...(I)> rowFns(std::index_sequence<I...>) {
+    return {mergeRow<static_cast<Op>(I)>...};
+}
+constexpr auto kRowFns = rowFns(std::make_index_sequence<static_cast<std::size_t>(Op::Stencil) + 1>{});
+
 }  // namespace
 
 ImageInfo MergeNode::computeInfo(const RenderContext&, std::span<const ImageInfo* const> inputs) const {
@@ -107,20 +140,11 @@ Image MergeNode::compute(const RenderContext&, const Box& region,
     const int bAlpha = B.channelIndex("A");
 
     Image out(region, channels);
-    // TODO: row-wise fast paths; at() bounds-checks every read.
-    for (int y = region.y0; y < region.y1; ++y) {
-        float* px = out.pixel(region.x0, y);
-        for (int x = region.x0; x < region.x1; ++x, px += n) {
-            const float a = aAlpha >= 0 ? A.at(x, y, aAlpha) : 0.0f;
-            const float b = bAlpha >= 0 ? B.at(x, y, bAlpha) : 0.0f;
-            for (int c = 0; c < n; ++c) {
-                const float Av = ia[c] >= 0 ? A.at(x, y, ia[c]) : 0.0f;
-                const float Bv = ib[c] >= 0 ? B.at(x, y, ib[c]) : 0.0f;
-                const float v = apply(op, Av, Bv, a, b);
-                px[c] = Bv + (v - Bv) * mix;
-            }
-        }
-    }
+    const Layout layout{n, A.numChannels(), B.numChannels(), aAlpha, bAlpha, ia.data(), ib.data(), mix};
+    const RowFn mergeRow = kRowFns[static_cast<std::size_t>(op)];
+    RowReader rowsA(A, region.x0, region.x1), rowsB(B, region.x0, region.x1);
+    for (int y = region.y0; y < region.y1; ++y)
+        mergeRow(out.pixel(region.x0, y), rowsA.row(y), rowsB.row(y), region.width(), layout);
     return out;
 }
 
