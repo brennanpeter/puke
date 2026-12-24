@@ -154,8 +154,12 @@ if(PUKE_GUI)
         target_link_libraries(test_gui PRIVATE puke_gui_lib nlohmann_json::nlohmann_json)
         target_include_directories(test_gui PRIVATE tests)
         add_test(NAME gui COMMAND test_gui WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+        # No display: with one, the offscreen platform still makes OpenGL
+        # contexts on the machine's real GPU, so the test would depend on its
+        # driver (NVIDIA's takes most of a minute to make one under ASan).
+        # OpenGL overlays are overlay_gl's to test, on xvfb.
         set_tests_properties(gui PROPERTIES
-            ENVIRONMENT "OCIO=;QT_QPA_PLATFORM=offscreen;OFX_PLUGIN_PATH=${PUKE_OFX_TEST_DIR}")
+            ENVIRONMENT "OCIO=;QT_QPA_PLATFORM=offscreen;OFX_PLUGIN_PATH=${PUKE_OFX_TEST_DIR};DISPLAY=;WAYLAND_DISPLAY=")
         # OFX overlays drawn with OpenGL: needs a display, so under xvfb-run
         # where it's installed (exit code 77: skipped, no OpenGL).
         if(TARGET puke_test_ofx_plugins)
