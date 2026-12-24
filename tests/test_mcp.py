@@ -216,6 +216,25 @@ async def main():
         g3 = data(await call("load_project", path="shot.puke"))
         check(len(g3["nodes"]) == 4 and g3["project_file"].endswith("shot.puke"), "loaded")
 
+        # A project's relative paths are taken from its own folder, through
+        # undo too, and Writes are checked where they'll write.
+        (root / "sub").mkdir()
+        rel = puke.Graph()
+        rel.frame_range = (1001, 1003)
+        rp = rel.create("Read", "Plate", file="../plates/plate.####.exr", first=1001, last=1003)
+        rel.connect(rp, rel.create("Write", "Out", file="out/rel.####.exr"))
+        (root / "sub" / "rel.puke").write_text(rel.to_json())
+        data(await call("load_project", path="sub/rel.puke"))
+        st = data(await call("pixel_stats", node="Plate", frame=1002))["channels"]
+        check(abs(st["R"]["mean"] - 0.2) < 1e-3, f"relative Read from the project's folder: {st['R']}")
+        data(await call("rename_node", node="Plate", new_name="Plate2"))
+        text(await call("undo"))
+        st = data(await call("pixel_stats", node="Plate", frame=1003))["channels"]
+        check(abs(st["R"]["mean"] - 0.3) < 1e-3, f"and after an undo: {st['R']}")
+        text(await call("render_writes", first_frame=1002, last_frame=1002))
+        check((root / "sub" / "out" / "rel.1002.exr").is_file() and not (root / "out" / "rel.1002.exr").exists(),
+              "a relative Write writes into the project's folder")
+
     print("MCP: " + ("all passed" if not failures else f"{failures} check(s) failed"))
     return failures
 

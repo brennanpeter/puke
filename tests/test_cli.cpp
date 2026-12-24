@@ -173,8 +173,9 @@ static void testProjects() {
     CHECK(r.exitCode == 0);
     for (int f = 1001; f <= 1002; ++f) {
         const std::string n = std::to_string(f);
-        CHECK(r.output.find("frame " + n + " Main -> proj/main." + n + ".exr") != std::string::npos);
-        CHECK(r.output.find("frame " + n + " Proxy -> proj/proxy." + n + ".exr") != std::string::npos);
+        // Relative paths are taken from the project's folder, and reported in full.
+        CHECK(r.output.find("frame " + n + " Main -> " + (g_dir / ("proj/main." + n + ".exr")).string()) != std::string::npos);
+        CHECK(r.output.find("frame " + n + " Proxy -> " + (g_dir / ("proj/proxy." + n + ".exr")).string()) != std::string::npos);
         CHECK(std::fabs(pixel(g_dir / ("proj/main." + n + ".exr"), 5, 3, 2) - 2 * frameValue(5, 3, 2, f)) < 1e-3);
     }
     CHECK(!fs::exists(g_dir / "proj/main.1003.exr"));
@@ -193,6 +194,19 @@ static void testProjects() {
     CHECK(r.exitCode == 0);
     CHECK(!fs::exists(g_dir / "ranged/out.1001.exr") && fs::exists(g_dir / "ranged/out.1002.exr") &&
           fs::exists(g_dir / "ranged/out.1003.exr"));
+
+    // A project's relative paths are taken from its own folder, wherever
+    // puke_render runs: here a project in sub/ reads ../plate and writes
+    // into sub/out.
+    fs::create_directories(g_dir / "sub");
+    writeText("sub/rel.puke", R"({"format": "puke", "version": 1,
+  "nodes": [
+    {"name": "Plate", "type": "Read", "params": {"file": "../plate.####.exr", "first": 1001, "last": 1003}},
+    {"name": "W", "type": "Write", "inputs": ["Plate"], "params": {"file": "out/rel.####.exr", "datatype": "float"}}]})");
+    r = run("sub/rel.puke --frames 1002");
+    CHECK(r.exitCode == 0);
+    CHECK(!fs::exists(g_dir / "out/rel.1002.exr"));
+    CHECK(std::fabs(pixel(g_dir / "sub/out/rel.1002.exr", 5, 3, 2) - frameValue(5, 3, 2, 1002)) < 1e-3);
 
     // Generators make the project's format.
     writeText("gen.puke", R"({"format": "puke", "version": 1, "settings": {"format": {"width": 320, "height": 180}},

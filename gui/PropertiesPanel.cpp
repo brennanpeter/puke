@@ -425,8 +425,8 @@ void PropertiesPanel::rebuild() {
                     browse->setObjectName(QString::fromStdString("browse_" + key));
                     connect(browse, &QToolButton::clicked, this, [this, &node, key, edit, saving, readFile] {
                         // The dialog opens where the current file is (a pattern's folder too).
-                        const QString start = QString::fromStdString(
-                            puke::expandFramePattern(edit->text().toStdString(), static_cast<int>(node.numberParam("first", 1))));
+                        const QString start = QString::fromStdString(doc_.settings().context(doc_.frame()).filePath(
+                            puke::expandFramePattern(edit->text().toStdString(), static_cast<int>(node.numberParam("first", 1)))));
                         const QString f = saving ? QFileDialog::getSaveFileName(this, "Output file", start)
                                                  : QFileDialog::getOpenFileName(this, "File", start);
                         if (f.isEmpty()) return;

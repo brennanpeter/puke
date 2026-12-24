@@ -422,6 +422,16 @@ class ProjectTests(TempDirTest):
         self.assertEqual(back["Grade1"].input(0), back["Read1"])
         self.assertEqual(back.to_json(), g.to_json())
 
+        # Relative paths are taken from the project's folder: loading or
+        # saving sets it.
+        self.assertEqual(str(back.folder), os.path.dirname(os.path.abspath(path)))
+        self.assertEqual(str(g.folder), str(back.folder))
+        fresh = puke.Graph()
+        self.assertEqual(str(fresh.folder), ".")  # empty: the working directory
+        rel = fresh.create("Read", file=os.path.basename(self.png))
+        fresh.folder = os.path.dirname(self.png)
+        self.assertEqual(bytes(memoryview(puke.Engine().render(rel))), bytes(memoryview(puke.Engine().render(read))))
+
         # Same pixels from the loaded graph.
         e = puke.Engine()
         a, b = e.render(grade), e.render(back["Grade1"])

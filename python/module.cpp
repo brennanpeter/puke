@@ -640,8 +640,17 @@ Color space names may also be OCIO roles ("scene_linear", "matte_paint").)")
             "from_json",
             [](const std::string& text) { return std::make_shared<Graph>(puke::projectFromJson(text)); },
             "text"_a, "Reads a project from a JSON string.")
-        .def("save", [](const Graph& g, const std::filesystem::path& path) { puke::saveProject(g, path); },
-             "path"_a, "Writes the graph as a project file. The file is replaced only once fully written.")
+        .def(
+            "save",
+            [](Graph& g, const std::filesystem::path& path) {
+                puke::saveProject(g, path);
+                puke::ProjectSettings s = g.settings();
+                s.folder = puke::projectFolder(path);
+                g.setSettings(s);
+            },
+            "path"_a,
+            "Writes the graph as a project file. The file is replaced only once fully written.\n"
+            "Relative file paths are then taken from its folder (see folder).")
         .def("to_json", &puke::projectToJson, "The project file text for this graph.")
         .def_property(
             "frame_range", [](const Graph& g) { return std::make_pair(g.settings().firstFrame, g.settings().lastFrame); },
@@ -677,6 +686,15 @@ Color space names may also be OCIO roles ("scene_linear", "matte_paint").)")
             },
             "The color space Read's \"auto\" takes float files to be in when they don't say (no\n"
             "chromaticities). Default \"Linear Rec.709 (sRGB)\".")
+        .def_property(
+            "folder", [](const Graph& g) { return g.settings().folder; },
+            [](Graph& g, const std::filesystem::path& folder) {
+                puke::ProjectSettings s = g.settings();
+                s.folder = folder;
+                g.setSettings(s);
+            },
+            "The folder relative file paths (a Read's or Write's file) are taken from: the project\n"
+            "file's, once loaded or saved. Not saved in the file. Empty: the working directory.")
         .def(
             "create",
             [](const std::shared_ptr<Graph>& g, const std::string& type, std::optional<std::string> name,

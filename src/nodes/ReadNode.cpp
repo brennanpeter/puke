@@ -93,7 +93,7 @@ std::string ReadNode::resolvePath(const RenderContext& ctx) const {
             frame = std::clamp(frame, first, last);  // "hold"
         }
     }
-    return expandFramePattern(pattern, frame);
+    return ctx.filePath(expandFramePattern(pattern, frame));
 }
 
 ImageInfo ReadNode::fileInfo(const RenderContext& ctx) const {

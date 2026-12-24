@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <utility>
@@ -18,11 +19,16 @@ struct ProjectSettings {
     // The color space of float files that don't say (Read's "auto"; any
     // color space or role in the OCIO config).
     std::string floatColorSpace = kDefaultFloatColorSpace;
+    // The folder the project file is in, which relative file paths are
+    // taken from (RenderContext::folder). Not saved in the file: loading or
+    // saving a project sets it. Empty: the working directory.
+    std::filesystem::path folder{};
 
     // A render of `frame` in this project.
     RenderContext context(double frame, double scale = 1.0) const {
         RenderContext ctx{frame, format, scale};
         ctx.floatColorSpace = floatColorSpace;
+        ctx.folder = folder;
         return ctx;
     }
 

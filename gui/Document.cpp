@@ -326,7 +326,11 @@ void Document::rawRename(puke::Node& node, const std::string& name) {
 }
 
 void Document::rawSetSettings(const puke::ProjectSettings& settings) {
-    graph_->setSettings(settings);
+    // The folder follows the file, not the edit history: undoing a change
+    // made before a Save As keeps the new folder.
+    puke::ProjectSettings s = settings;
+    s.folder = graph_->settings().folder;
+    graph_->setSettings(s);
     emit settingsChanged();
 }
 
@@ -400,10 +404,15 @@ void Document::setParam(puke::Node& node, const std::string& key, puke::ParamVal
 }
 
 void Document::setReadFile(puke::Node& read, const std::string& path, bool asSequence) {
+    // A relative path is looked for in the project's folder, and kept
+    // relative.
+    namespace fs = std::filesystem;
+    const std::string onDisk = settings().context(frame_).filePath(path);
     std::string file = path;
     std::optional<puke::FileSequence> seq;
-    if (puke::hasFrameToken(path)) seq = puke::findFrames(path);
-    else if (asSequence && (seq = puke::sequenceOf(path))) file = seq->pattern;
+    if (puke::hasFrameToken(path)) seq = puke::findFrames(onDisk);
+    else if (asSequence && (seq = puke::sequenceOf(onDisk)))
+        file = (fs::path(path).parent_path() / fs::path(seq->pattern).filename()).string();
     const auto current = read.params().find("file");
     const bool same = current != read.params().end() && current->second == puke::ParamValue(file);
     if (same && !seq) return;
@@ -528,7 +537,9 @@ std::vector<puke::Node*> Document::pasteNodes(const std::string& text, QPointF o
 }
 
 void Document::setSettings(const puke::ProjectSettings& settings) {
-    if (settings == graph_->settings()) return;
+    puke::ProjectSettings s = settings;
+    s.folder = graph_->settings().folder;  // not an edit (see rawSetSettings)
+    if (s == graph_->settings()) return;
     puke::Graph check;
     check.setSettings(settings);  // throws if invalid, before anything is recorded
     undo_.push(new SetSettings(*this, settings));
@@ -585,6 +596,14 @@ bool Document::save(const QString& path, QString* error) {
     if (path != path_) {
         path_ = path;
         emit pathChanged();
+    }
+    // Relative file paths are now taken from the new file's folder.
+    const auto folder = puke::projectFolder(path.toStdString());
+    if (folder != graph_->settings().folder) {
+        puke::ProjectSettings s = graph_->settings();
+        s.folder = folder;
+        graph_->setSettings(s);
+        emit settingsChanged();
     }
     undo_.setClean();
     return true;

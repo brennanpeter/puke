@@ -49,7 +49,7 @@ std::string WriteNode::execute(Engine& engine, const Snapshot& snapshot, const R
     ParamScope scope(*this, *params);
 
     const int frame = static_cast<int>(std::floor(ctx.frame + 0.5));
-    const std::string path = expandFramePattern(param<std::string>("file"), frame);
+    const std::string path = ctx.filePath(expandFramePattern(param<std::string>("file"), frame));
 
     const ImageInfo info = engine.info(snapshot, ctx);
     if (info.channels.empty()) throw Error(name() + ": input has no channels");
