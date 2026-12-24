@@ -210,6 +210,10 @@ Smaller items already marked in the code:
   pad or crop to the display window (`WriteNode.cpp`).
 - **Transform**: downscaling by more than about 2× aliases, because the
   filter doesn't widen (`TransformNode.h`).
+- **Blur**: exact convolution, so its cost still grows with the size: a
+  400-pixel blur of a 2K frame takes about 150 ms one way, 800 ms both.
+  An approximation (repeated box blurs, or blurring a scaled-down copy)
+  would make big blurs cheap, at the cost of exactness (`BlurNode.cpp`).
 - **Memory**: the engine reuses its own whole-frame buffers between nodes
   and renders, but Read allocates fresh ones for every frame it reads
   (`ReadNode.cpp`), and every render hands its caller a new image.

@@ -45,6 +45,67 @@ std::vector<float> BlurNode::kernel(double size) const {
 
 namespace {
 Box grown(const Box& b, int rx, int ry) { return b.empty() ? b : Box{b.x0 - rx, b.y0 - ry, b.x1 + rx, b.y1 + ry}; }
+
+// out[i] += w * in[i] for a row of floats: plain loops the compiler
+// vectorizes.
+void addScaled(float* out, const float* in, float w, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) out[i] += w * in[i];
+}
+// out[i] += w * (a[i] + b[i]): two taps of a symmetric kernel at once.
+void addScaledPair(float* out, const float* a, const float* b, float w, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) out[i] += w * (a[i] + b[i]);
+}
+
+// One pass of a separable blur, across: `box` of `src` blurred by the
+// symmetric kernel `k`. Each row is copied into a buffer padded with zeros
+// (src may not cover everything the kernel reaches), then every tap is one
+// pass over the row.
+Image blurAcross(const Image& src, const Box& box, const std::vector<float>& k) {
+    const int r = static_cast<int>(k.size() / 2);
+    const int n = src.numChannels();
+    Image out(box, src.channels());
+    const std::size_t width = static_cast<std::size_t>(box.width()) * n;
+    std::vector<float> row(static_cast<std::size_t>(box.width() + 2 * r) * n);
+    const int x0 = box.x0 - r;  // the buffer's first pixel
+    for (int y = box.y0; y < box.y1; ++y) {
+        if (y < src.region().y0 || y >= src.region().y1) continue;  // zero
+        std::fill(row.begin(), row.end(), 0.0f);
+        const int from = std::max(x0, src.region().x0), to = std::min(box.x1 + r, src.region().x1);
+        if (from >= to) continue;
+        std::copy_n(src.pixel(from, y), static_cast<std::size_t>(to - from) * n,
+                    row.data() + static_cast<std::size_t>(from - x0) * n);
+        float* o = out.pixel(box.x0, y);
+        const float* centre = row.data() + static_cast<std::size_t>(r) * n;
+        addScaled(o, centre, k[r], width);
+        for (int t = 1; t <= r; ++t)
+            addScaledPair(o, centre + static_cast<std::size_t>(t) * n, centre - static_cast<std::size_t>(t) * n,
+                          k[r + t], width);
+    }
+    return out;
+}
+
+// The same, down: each output row adds whole rows of src, weighted. Rows
+// src doesn't have are zero, and are skipped.
+Image blurDown(const Image& src, const Box& box, const std::vector<float>& k) {
+    const int r = static_cast<int>(k.size() / 2);
+    const int n = src.numChannels();
+    Image out(box, src.channels());
+    const Box& sr = src.region();
+    const int from = std::max(box.x0, sr.x0), to = std::min(box.x1, sr.x1);  // columns src has
+    if (from >= to) return out;
+    const std::size_t width = static_cast<std::size_t>(to - from) * n;
+    auto rowAt = [&](int y) -> const float* { return y >= sr.y0 && y < sr.y1 ? src.pixel(from, y) : nullptr; };
+    for (int y = box.y0; y < box.y1; ++y) {
+        float* o = out.pixel(from, y);
+        if (const float* c = rowAt(y)) addScaled(o, c, k[r], width);
+        for (int t = 1; t <= r; ++t) {
+            const float *below = rowAt(y + t), *above = rowAt(y - t);
+            if (below && above) addScaledPair(o, below, above, k[r + t], width);
+            else if (below || above) addScaled(o, below ? below : above, k[r + t], width);
+        }
+    }
+    return out;
+}
 }  // namespace
 
 ImageInfo BlurNode::computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const {
@@ -65,31 +126,20 @@ Image BlurNode::compute(const RenderContext& ctx, const Box& region, std::span<c
     const Vec2 s = size(ctx.scale);
     const std::vector<float> kx = kernel(s[0]), ky = kernel(s[1]);
     const int rx = static_cast<int>(kx.size() / 2), ry = static_cast<int>(ky.size() / 2);
-    const int n = src.numChannels();
 
-    // Across, into rows reaching ry above and below the region...
-    const Box mid{region.x0, region.y0 - ry, region.x1, region.y1 + ry};
-    Image across(mid, src.channels());
-    for (int y = mid.y0; y < mid.y1; ++y) {
-        float* px = across.pixel(mid.x0, y);
-        for (int x = mid.x0; x < mid.x1; ++x, px += n)
-            for (int k = -rx; k <= rx; ++k) {
-                const float w = kx[k + rx];
-                for (int c = 0; c < n; ++c) px[c] += w * src.at(x + k, y, c);
-            }
+    // Blurring one way only (or not at all) is one pass, straight from the
+    // input.
+    if (rx == 0) return blurDown(src, region, ky);
+    if (ry == 0) return blurAcross(src, region, kx);
+    // The first pass covers the rows (or columns) the second pass reaches
+    // past the region, so run the narrower kernel first: the extra work then
+    // goes through the cheaper pass.
+    if (rx <= ry) {
+        const Image across = blurAcross(src, {region.x0, region.y0 - ry, region.x1, region.y1 + ry}, kx);
+        return blurDown(across, region, ky);
     }
-    // ...then down.
-    Image out(region, src.channels());
-    for (int y = region.y0; y < region.y1; ++y) {
-        float* px = out.pixel(region.x0, y);
-        for (int x = region.x0; x < region.x1; ++x, px += n)
-            for (int k = -ry; k <= ry; ++k) {
-                const float w = ky[k + ry];
-                const float* in = across.pixel(x, y + k);
-                for (int c = 0; c < n; ++c) px[c] += w * in[c];
-            }
-    }
-    return out;
+    const Image down = blurDown(src, {region.x0 - rx, region.y0, region.x1 + rx, region.y1}, ky);
+    return blurAcross(down, region, kx);
 }
 
 }  // namespace puke

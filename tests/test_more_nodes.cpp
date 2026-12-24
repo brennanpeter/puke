@@ -245,6 +245,50 @@ static void testBlur() {
     CHECK_THROWS(e.info(blur, {}), "Blur1: filter must be gaussian or box, not 'triangle'");
 }
 
+// Blur against a plain two-pass convolution, written the obvious way:
+// every size and filter, both pass orders, an offset data window, and
+// (through renderChecked) tiled renders matching untiled ones.
+static void testBlurMatchesReference() {
+    Graph g;
+    auto& src = g.create<SourceNode>("Noise", Box{-3, 2, 37, 27}, ChannelList{"R", "G", "A"}, [](int x, int y, int c) {
+        return static_cast<float>(((x * 7919 + y * 104729 + c * 31) % 1000) / 1000.0);
+    });
+    auto& blur = static_cast<BlurNode&>(add(g, "Blur", "Blur1"));
+    g.connect(src, blur, 0);
+    const Image in = Engine().render(src, {}, Box{-3, 2, 37, 27});
+
+    auto reference = [&](const Box& box, const std::vector<float>& kx, const std::vector<float>& ky) {
+        const int rx = static_cast<int>(kx.size() / 2), ry = static_cast<int>(ky.size() / 2);
+        const Box mid{box.x0, box.y0 - ry, box.x1, box.y1 + ry};
+        Image across(mid, in.channels()), out(box, in.channels());
+        for (int y = mid.y0; y < mid.y1; ++y)
+            for (int x = mid.x0; x < mid.x1; ++x)
+                for (int c = 0; c < in.numChannels(); ++c)
+                    for (int k = -rx; k <= rx; ++k) across.pixel(x, y)[c] += kx[k + rx] * in.at(x + k, y, c);
+        for (int y = box.y0; y < box.y1; ++y)
+            for (int x = box.x0; x < box.x1; ++x)
+                for (int c = 0; c < in.numChannels(); ++c)
+                    for (int k = -ry; k <= ry; ++k) out.pixel(x, y)[c] += ky[k + ry] * across.at(x, y + k, c);
+        return out;
+    };
+
+    for (const char* filter : {"gaussian", "box"}) {
+        blur.setParam("filter", std::string(filter));
+        for (const Vec2 size : {Vec2{0, 0}, Vec2{3, 0}, Vec2{0, 7.5}, Vec2{9, 2}, Vec2{2, 9}, Vec2{6, 6}, Vec2{41, 60}}) {
+            blur.setParam("size", size);
+            const Image got = renderChecked(blur);
+            const Image want = reference(got.region(), blur.kernel(size[0]), blur.kernel(size[1]));
+            float worst = 0;
+            for (int y = got.region().y0; y < got.region().y1; ++y)
+                for (int x = got.region().x0; x < got.region().x1; ++x)
+                    for (int c = 0; c < got.numChannels(); ++c)
+                        worst = std::max(worst, std::fabs(got.pixel(x, y)[c] - want.pixel(x, y)[c]));
+            CHECK(worst < 1e-5f);
+            if (worst >= 1e-5f) std::fprintf(stderr, "  %s %g x %g: off by %g\n", filter, size[0], size[1], worst);
+        }
+    }
+}
+
 // A green screen plate, one column per kind of pixel (each 4 wide), with
 // a Z channel that should pass through.
 //   x 0-3    the screen                (0.05, 0.3, 0.05)
@@ -405,6 +449,7 @@ int main() {
         testShuffle();
         testPremult();
         testBlur();
+        testBlurMatchesReference();
         testKeyer();
         testDespill();
         testKeyThenDespill();
