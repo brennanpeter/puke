@@ -119,6 +119,14 @@ Key decisions:
   plugin draws over the viewer with OpenGL (offscreen, composited; skipped
   where no OpenGL context can be made) and gets pen and key events first;
   values it sets are undoable edits.
+- [x] **Other frames**: a node can read its inputs at other frames than
+  the one rendering (`Node::inputFrames`, `Node::inputAt`), each rendered
+  by the engine just before the node computes, and its own parameters at
+  any frame (`Node::paramAt`). Cache keys cover the inputs at those
+  frames. OFX plugins get it as temporal clip access
+  (kOfxImageEffectActionGetFramesNeeded, clipGetImage at any time asked
+  for), with paramGetValueAtTime at any time and the project's frame
+  range as their clips'.
 - [x] **OFX 1.5 Draw suite**: overlays a plugin gives as OverlayInteractV2
   draw with the Draw suite (lines, shapes, text) onto a QPainter, so they
   show without OpenGL; puke prefers them to a plugin's OpenGL overlay.
@@ -190,8 +198,8 @@ screen plate.
 ### Later
 - Camera tracker: solve a moving camera from a plate (2D feature
   tracks, then a 3D camera solve), so elements comped over a plate can
-  follow its camera move. Needs access to other frames than the one
-  rendering.
+  follow its camera move. Nodes can read other frames now
+  (`Node::inputFrames`).
 - Sub-frame sampling for motion blur and retiming (curves already
   evaluate at any time).
 - Roto: per-point feather, motion blur, open strokes (paint).
@@ -227,14 +235,13 @@ Smaller items already marked in the code:
   and renders, but every render hands its caller a new image.
   Crop and Transform still read through bounds-checked `Image::at()`.
 - **GUI**: there's no keyboard shortcuts editor.
-- **Animation**: OFX plugins see their parameters at the frame being
-  rendered, but paramGetValueAtTime() ignores its time argument. Python's
-  `node.params` lists plain values only (animated ones: `keys()`).
+- **Animation**: OFX plugins' paramGetDerivative() and paramGetIntegral()
+  treat parameters as constant, and their key functions see no keys.
+  Python's `node.params` lists plain values only (animated ones: `keys()`).
   ThreadSanitizer reports remain inside Qt's own event posting (Qt isn't
   built with TSan); puke's data is race-free (`gui/`).
-- **OFX**: no access to other frames than the one rendering (nor to
-  parameter values at other times), parameter interacts (and overlays
-  without an OverlayInteractV2) still need OpenGL, no viewport positions for overlay pen
+- **OFX**: an output image only at the frame rendering, parameter interacts (and
+  overlays without an OverlayInteractV2) still need OpenGL, no viewport positions for overlay pen
   events. Parameter interacts keep their preferred size rather than
   their aspect ratio as the panel resizes, and only show for parameters
   with a value (not groups, pages or buttons).
@@ -255,6 +262,11 @@ Smaller items already marked in the code:
   OFX plugins (through `abort()`) check; built-in nodes don't check within
   a tile. `puke_render` and Python renders can't be cancelled yet (Ctrl+C
   just stops the process), nor a file being written.
+- **Other frames**: each node that reads an input at another frame gets
+  its own render of it, so two such nodes reading the same input at the
+  same frame render it twice (once, with the tile cache on). Every frame
+  asked for is rendered whole for the region, so long frame ranges are
+  slow; a node may ask for at most 1000 frames of an input (`Engine.cpp`).
 - **Tile cache**: caches every node's tiles; may need a policy such as
   caching only expensive nodes or the viewer's output. Partial edge tiles
   are recomputed when the requested region shifts.

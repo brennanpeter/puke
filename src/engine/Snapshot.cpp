@@ -66,9 +66,13 @@ Snapshot Snapshot::upstream(int index) const {
     const Entry& out = output();
     if (index < 0 || index >= static_cast<int>(out.inputs.size()) || out.inputs[index] < 0)
         throw Error(out.node->name() + ": input " + std::to_string(index) + " is not connected");
-    // Entries are in dependency order, so walking down from the input finds
+    return upTo(out.inputs[index]);
+}
+
+Snapshot Snapshot::upTo(int top) const {
+    if (top < 0 || top >= static_cast<int>(entries_.size())) throw Error("no snapshot entry " + std::to_string(top));
+    // Entries are in dependency order, so walking down from the entry finds
     // everything it needs.
-    const int top = out.inputs[index];
     std::vector<bool> needed(top + 1, false);
     needed[top] = true;
     for (int i = top; i >= 0; --i)

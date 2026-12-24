@@ -37,6 +37,9 @@ public:
     // The part of this snapshot that feeds the output's input `index`, as a
     // snapshot whose output is that input. Throws Error if it's unconnected.
     Snapshot upstream(int index) const;
+    // The part of this snapshot that entry `entry` needs, as a snapshot
+    // whose output is that entry.
+    Snapshot upTo(int entry) const;
 
     // This snapshot with every animated parameter evaluated at `frame`
     // into a plain value (and no curves left). The engine renders these.

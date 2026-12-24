@@ -58,6 +58,10 @@ struct RenderContext {
         return (folder / path).string();  // an absolute path stays as it is
     }
 
+    // The project's frame range, which OFX plugins see as their clips'.
+    // Callers fill it from Graph::settings().
+    double firstFrame = 1, lastFrame = 1;
+
     // The format's box at this scale.
     Box frameBox() const { return format.box().scaled(scale); }
     bool cancelled() const { return cancel && cancel->load(std::memory_order_relaxed); }
@@ -81,6 +85,15 @@ struct ParamSpec {
     bool optional = false;    // may be left unset, which means something different from any value
 };
 
+// An input's image at a frame other than the one rendering, which the node
+// asked for with Node::inputFrames(). The engine binds these for compute().
+struct InputAtFrame {
+    int index = 0;
+    double frame = 0;
+    const Image* image = nullptr;
+    const ImageInfo* info = nullptr;
+};
+
 class Node;
 
 // While one of these is alive, params() on `node` *in this thread* returns
@@ -90,10 +103,13 @@ class Node;
 //
 // It also binds the node's inputs' infos for inputRegion() and compute(),
 // which can read them with Node::inputInfo() (a Reformat needs its input's
-// display window to know how much it scales).
+// display window to know how much it scales); the snapshot's curves, for
+// Node::paramAt(); and, for compute(), its inputs at other frames, for
+// Node::inputAt().
 class ParamScope {
 public:
-    ParamScope(const Node& node, const ParamMap& params, std::span<const ImageInfo* const> inputInfos = {});
+    ParamScope(const Node& node, const ParamMap& params, std::span<const ImageInfo* const> inputInfos = {},
+               const CurveMap* curves = nullptr, std::span<const InputAtFrame> otherFrames = {});
     ~ParamScope();
     ParamScope(const ParamScope&) = delete;
     ParamScope& operator=(const ParamScope&) = delete;
@@ -102,6 +118,8 @@ private:
     const Node* prevNode_;
     const ParamMap* prevParams_;
     std::span<const ImageInfo* const> prevInputs_;
+    const CurveMap* prevCurves_;
+    std::span<const InputAtFrame> prevOtherFrames_;
 };
 
 // Base class for all nodes.
@@ -198,6 +216,11 @@ public:
     void setCurve(const std::string& key, Curve curve);
     // The value at `frame`, animated or not; nullopt if unset.
     std::optional<ParamValue> valueAt(const std::string& key, double frame) const;
+    // A parameter at any frame, animated or not; nullopt if unset. Inside a
+    // render, from the snapshot being rendered (its curves, else its value),
+    // so a node can read its parameters at other frames than the one it's
+    // rendering; anywhere else, valueAt().
+    std::optional<ParamValue> paramAt(const std::string& key, double frame) const;
     // All parameters, animated ones evaluated at `frame`.
     ParamMap paramsAt(double frame) const;
     // `params` with `curves` evaluated at `frame` on top. Shares `params`
@@ -233,6 +256,13 @@ public:
     // calls to inputRegion() and compute(). Throws if it's unconnected, or
     // called anywhere else.
     const ImageInfo& inputInfo(int index) const;
+    // Input `index` at another frame than the one rendering, as asked for
+    // with inputFrames(): only inside the engine's calls to compute().
+    // nullptr if it wasn't asked for, or the input is unconnected. The
+    // image covers at least the input region (inputRegion()) clipped to its
+    // data window at that frame, which inputInfoAt() gives.
+    const Image* inputAt(int index, double frame) const;
+    const ImageInfo* inputInfoAt(int index, double frame) const;
 
     // --- evaluation hooks (called by Engine) ---
     virtual ImageInfo computeInfo(const RenderContext& ctx,
@@ -256,6 +286,17 @@ public:
     // row at a time (Read, decoding a file by scanlines), where square
     // tiles would each decode the same rows again.
     virtual bool tilesAreRows() const { return false; }
+
+    // The frames of input `index` this node reads to make ctx.frame.
+    // Default: ctx.frame alone. A node that reads others (a frame blend, a
+    // retime) lists them: the engine renders the input at each, over the
+    // same region (inputRegion()), and compute() reads them with inputAt().
+    // When ctx.frame isn't listed (a time offset, say), inputs[index] is
+    // empty. Called with the node's parameters bound, before compute() and
+    // also when working out cache keys, so it can't use inputInfo().
+    // At most kMaxInputFrames per input.
+    virtual std::vector<double> inputFrames(const RenderContext& ctx, int /*index*/) const { return {ctx.frame}; }
+    static constexpr std::size_t kMaxInputFrames = 1000;
 
     // Whether this node's output can change from frame to frame by itself:
     // besides its parameters, which the engine evaluates at the frame, and

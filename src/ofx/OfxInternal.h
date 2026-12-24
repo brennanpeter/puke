@@ -184,9 +184,9 @@ struct CallContext {
     Box renderWindow;            // puke coordinates
     std::vector<float>* output = nullptr;  // RGBA, OFX row order, covering renderWindow
 
-    // Input buffers built on first request, one per clip.
+    // Input buffers built on first request, one per clip and time.
     std::mutex buffersMutex;
-    std::map<const Clip*, std::vector<float>> buffers;
+    std::map<std::pair<const Clip*, double>, std::vector<float>> buffers;
 };
 
 CallContext* currentContext();

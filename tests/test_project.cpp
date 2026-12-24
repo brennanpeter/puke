@@ -185,6 +185,10 @@ static void testSettings() {
     // Renders get it through the settings' context.
     const RenderContext ctx = aces.context(12, 0.5);
     CHECK(ctx.frame == 12 && ctx.scale == 0.5 && ctx.format == aces.format && ctx.floatColorSpace == "ACEScg");
+    ProjectSettings ranged = aces;
+    ranged.firstFrame = 1001;
+    ranged.lastFrame = 1100;
+    CHECK(ranged.context(1050).firstFrame == 1001 && ranged.context(1050).lastFrame == 1100);
 }
 
 static void testSomeNodes() {
