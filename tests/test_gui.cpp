@@ -60,6 +60,12 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// Project settings apart from the folder (which is wherever the file is).
+puke::ProjectSettings withoutFolder(puke::ProjectSettings s) {
+    s.folder.clear();
+    return s;
+}
+
 // Runs the event loop until `done` or the timeout.
 bool waitFor(const std::function<bool()>& done, int ms = 10000) {
     QElapsedTimer t;
@@ -239,6 +245,36 @@ int main(int argc, char** argv) {
         CHECK(doc.viewed() == doc.graph().find("Gain1"));
         CHECK(waitForRender(viewer));
 
+        // --- Relative file paths are taken from the project's folder.
+        {
+            CHECK(doc.settings().folder == dir);
+            puke::Node& rel = doc.createNode("Read", {300, 0});
+            doc.setReadFile(rel, "seq.####.exr", false);  // found there, and kept relative
+            CHECK(rel.param<std::string>("file") == "seq.####.exr");
+            CHECK(rel.numberParam("first", 0) == 1001 && rel.numberParam("last", 0) == 1003);
+            puke::Engine e;
+            CHECK(std::fabs(e.render(rel, doc.settings().context(1002), {0, 0, 4, 4}).at(1, 1, 0) - 0.2f) < 1e-3f);
+
+            // Save As somewhere else moves the folder; undo doesn't move it back.
+            puke::ProjectSettings s = doc.settings();
+            s.fps = 25;
+            doc.setSettings(s);
+            fs::create_directories(dir / "sub");
+            QString error;
+            CHECK(doc.save(QString::fromStdString((dir / "sub/moved.puke").string()), &error));
+            CHECK(doc.settings().folder == dir / "sub");
+            doc.undoStack().undo();
+            CHECK(doc.settings().fps == 24 && doc.settings().folder == dir / "sub");
+            bool threw = false;  // seq.####.exr isn't in sub/
+            try {
+                e.render(rel, doc.settings().context(1002), {0, 0, 4, 4});
+            } catch (const puke::Error&) {
+                threw = true;
+            }
+            CHECK(threw);
+            CHECK(w.openProject(path));  // back to the project as saved
+        }
+
         // --- Undo and redo: every kind of edit, back to the saved project
         // exactly, then forward again exactly.
         {
@@ -402,12 +438,12 @@ int main(int argc, char** argv) {
             CHECK(first && last);
             last->setValue(1003);
             first->setValue(1001);
-            CHECK((doc.settings() == puke::ProjectSettings{1001, 1003, 24}));
+            CHECK((withoutFolder(doc.settings()) == puke::ProjectSettings{1001, 1003, 24}));
             CHECK(undo.index() == steps0 + 4);
             first->setValue(1005);  // past the last: the last follows
-            CHECK((doc.settings() == puke::ProjectSettings{1005, 1005, 24}));
+            CHECK((withoutFolder(doc.settings()) == puke::ProjectSettings{1005, 1005, 24}));
             undo.undo();
-            CHECK((doc.settings() == puke::ProjectSettings{1001, 1003, 24}) && first->value() == 1001);
+            CHECK((withoutFolder(doc.settings()) == puke::ProjectSettings{1001, 1003, 24}) && first->value() == 1001);
 
             tl.goToStart();
             CHECK(doc.frame() == 1001 && find<QSpinBox>(tl, "timelineFrame")->value() == 1001);
@@ -538,7 +574,7 @@ int main(int argc, char** argv) {
             CHECK((doc.settings() == puke::ProjectSettings{}) && doc.frame() == 1);
             CHECK(first->value() == 1 && last->value() == 1);
             CHECK(w.openProject(path));
-            CHECK((doc.settings() == puke::ProjectSettings{1001, 1003, 24}) && doc.frame() == 1001);
+            CHECK((withoutFolder(doc.settings()) == puke::ProjectSettings{1001, 1003, 24}) && doc.frame() == 1001);
             CHECK(last->value() == 1003);
         }
 

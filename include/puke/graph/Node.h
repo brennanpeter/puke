@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
@@ -46,6 +47,16 @@ struct RenderContext {
     // The color space Read's "auto" takes float files to be in when they
     // don't say (no chromaticities). Callers fill it from Graph::settings().
     std::string floatColorSpace = kDefaultFloatColorSpace;
+    // The folder relative file paths (a Read's or Write's file) are taken
+    // from: the project file's. Callers fill it from Graph::settings().
+    // Empty: the working directory.
+    std::filesystem::path folder{};
+
+    // A file parameter's path as one to open: relative paths from `folder`.
+    std::string filePath(const std::string& path) const {
+        if (path.empty() || folder.empty()) return path;
+        return (folder / path).string();  // an absolute path stays as it is
+    }
 
     // The format's box at this scale.
     Box frameBox() const { return format.box().scaled(scale); }

@@ -124,6 +124,11 @@ Key decisions:
   show without OpenGL; puke prefers them to a plugin's OpenGL overlay.
   The OpenFX headers are release 1.5.1; the host still reports API 1.4,
   as it doesn't host the rest of 1.5 (colour management, GPU rendering).
+- [x] **Project-relative paths**: relative Read and Write files are taken
+  from the project file's folder (`ProjectSettings::folder`, set when a
+  project is loaded or saved, not stored in it), so a shot folder can be
+  moved or rendered from anywhere. Without a project file, the working
+  directory.
 - [x] **MCP server** (`python/puke_mcp.py`) for AI assistants, on the
   Python module: node types with descriptions and parameter hints, graph
   edits with undo, previews through the viewer's display transform
@@ -228,8 +233,8 @@ Smaller items already marked in the code:
   ThreadSanitizer reports remain inside Qt's own event posting (Qt isn't
   built with TSan); puke's data is race-free (`gui/`).
 - **OFX**: no access to other frames than the one rendering (nor to
-  parameter values at other times), no Draw suite (overlays and
-  parameter interacts need OpenGL), no viewport positions for overlay pen
+  parameter values at other times), parameter interacts (and overlays
+  without an OverlayInteractV2) still need OpenGL, no viewport positions for overlay pen
   events. Parameter interacts keep their preferred size rather than
   their aspect ratio as the panel resizes, and only show for parameters
   with a value (not groups, pages or buttons).
@@ -242,9 +247,6 @@ Smaller items already marked in the code:
   straight-alpha images yet. The built-in config has no camera log spaces
   (LogC, S-Log3, Log3G10...); studios with an ACES config get those via
   `$OCIO` (`ColorConfig.cpp`).
-- **Project files**: relative paths in Read and Write resolve against the
-  working directory, not the project file's folder, so a project should be
-  rendered from the folder its paths assume (`Project.h`).
 - **Color tags**: only EXRs are tagged. The built-in config has no P3 or
   Rec.2020 color spaces, so files tagged with those primaries fall back to
   the project's default unless `$OCIO` is a config that has them

@@ -34,7 +34,8 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
 - **Animation**: keyframes on every parameter (smooth, linear or
   constant, with optional key tangents), and a curve editor.
 - **Projects**: text project files (`.puke`, JSON), meant to be easy to
-  diff. They hold the frame range, fps and project format.
+  diff. They hold the frame range, fps and project format. Relative file
+  paths are taken from the project file's folder.
 - **GUI** (Qt 6):
   - Node graph, viewer, properties panel and timeline.
   - Undo and redo for every edit.

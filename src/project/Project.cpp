@@ -222,7 +222,8 @@ ParamValue paramFromJsonText(const std::string& key, const std::string& json, co
 std::string projectToJson(const Graph& graph) {
     Json nodes = nodesJson(graph, [](const Node*) { return true; });
     Json doc{{"format", "puke"}, {"version", kProjectFormatVersion}};
-    const ProjectSettings& s = graph.settings();
+    ProjectSettings s = graph.settings();
+    s.folder.clear();  // not saved: it's wherever the file is
     if (s != ProjectSettings{})  // left out when default, like a node's position
         doc["settings"] = Json{{"first_frame", s.firstFrame},
                                {"last_frame", s.lastFrame},
@@ -390,7 +391,17 @@ Graph loadProject(const fs::path& path) {
     if (!in) throw Error("cannot open project '" + path.string() + "'");
     std::stringstream ss;
     ss << in.rdbuf();
-    return projectFromJson(ss.str(), path.string());
+    Graph graph = projectFromJson(ss.str(), path.string());
+    ProjectSettings s = graph.settings();
+    s.folder = projectFolder(path);
+    graph.setSettings(s);
+    return graph;
+}
+
+fs::path projectFolder(const fs::path& file) {
+    std::error_code ec;
+    const fs::path abs = fs::absolute(file, ec);
+    return (ec ? file : abs).parent_path();
 }
 
 }  // namespace puke

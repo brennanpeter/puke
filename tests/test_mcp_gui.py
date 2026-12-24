@@ -24,6 +24,9 @@ except ImportError:
     sys.exit(77)
 
 SERVER, PUKE_PATH, GUI = (str(Path(a).resolve()) for a in sys.argv[1:4])
+sys.path.insert(0, PUKE_PATH)
+import puke  # noqa: E402
+
 failures = 0
 
 
@@ -118,6 +121,21 @@ async def main():
             g = data(await call("load_project", path="live.puke"))
             check([n["name"] for n in g["nodes"]] == ["BG", "Grade1"] and g["project_file"].endswith("live.puke"),
                   f"loaded in puke_gui: {g}")
+
+            # A project with a relative Read: the server renders its copy of
+            # puke_gui's project from the same folder puke_gui does.
+            (root / "sub").mkdir()
+            flat = puke.Graph()
+            flat.connect(flat.create("Constant", color=(0.25, 0.25, 0.25, 1)),
+                         w := flat.create("Write", file=str(root / "sub" / "flat.exr"), datatype="float"))
+            w.execute(puke.Engine(), 1)
+            rel = puke.Graph()
+            rel.create("Read", "Flat", file="flat.exr")
+            (root / "sub" / "rel.puke").write_text(rel.to_json())
+            data(await call("load_project", path="sub/rel.puke"))
+            st = data(await call("pixel_stats", node="Flat", region=[1, 1, 2, 2]))["channels"]
+            check(abs(st["R"]["mean"] - 0.25) < 1e-3, f"relative Read in puke_gui's project: {st['R']}")
+            data(await call("load_project", path="live.puke"))
 
             # puke_gui restarts: the server reconnects by itself.
             gui.terminate()

@@ -101,7 +101,7 @@ class LocalBackend:
     def __init__(self) -> None:
         self.graph = puke.Graph()
         self.path: Path | None = None
-        self.history: list[str] = []  # project text before each edit
+        self.history: list[tuple[str, Any]] = []  # project text and folder before each edit
 
     def project(self) -> Any:
         return self.graph
@@ -124,13 +124,18 @@ class LocalBackend:
 
     def _edit(self, fn, *args):
         """Runs an edit; if it fails part way, the project is as it was."""
-        self.history.append(self.graph.to_json())
+        self.history.append((self.graph.to_json(), self.graph.folder))
         del self.history[:-100]
         try:
             return fn(*args)
         except Exception:
-            self.graph = puke.Graph.from_json(self.history.pop())
+            self._restore(self.history.pop())
             raise
+
+    def _restore(self, saved) -> None:
+        text, folder = saved
+        self.graph = puke.Graph.from_json(text)
+        self.graph.folder = folder
 
     def create_node(self, type, name, inputs, params, position) -> str:
         def go():
@@ -216,7 +221,7 @@ class LocalBackend:
     def undo(self) -> str:
         if not self.history:
             raise ValueError("nothing to undo")
-        self.graph = puke.Graph.from_json(self.history.pop())
+        self._restore(self.history.pop())
         return f"undone ({len(self.history)} more can be)"
 
     def show(self, node, frame) -> str:
@@ -296,6 +301,7 @@ class GuiBackend:
         key = (r["instance"], r["revision"])
         if key != self.cache_key:
             self.mirror = puke.Graph.from_json(r["json"])
+            self.mirror.folder = r.get("folder", "")  # relative file paths are taken from it
             self.cache_key = key
         return self.mirror
 
@@ -729,8 +735,8 @@ def build_server(session: Session) -> MCPServer:
         nodes = [s.node(w) for w in writes] if writes else [n for n in s.graph.nodes if n.type == "Write"]
         if not nodes:
             raise ValueError("no Write nodes")
-        for w in nodes:
-            s.check_path(str(w["file"]), f"{w.name}.file")
+        for w in nodes:  # where they'll write: relative paths are in the project's folder
+            s.check_path(os.path.join(s.graph.folder, str(w["file"])), f"{w.name}.file")
         first, last = s.graph.frame_range
         first = first if first_frame is None else first_frame
         last = last if last_frame is None else last_frame

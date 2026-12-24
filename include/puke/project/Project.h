@@ -60,8 +60,10 @@ namespace puke {
 // Loading is strict: unknown keys, unknown node types, missing input nodes,
 // cycles and files from a newer format version are all errors, reported
 // with the file and node they occur in. Paths inside parameters (Read and
-// Write files) are kept exactly as written; relative paths resolve against
-// the working directory, not the project file.
+// Write files) are kept exactly as written; relative paths are taken from
+// the folder the project file is in (ProjectSettings::folder, which
+// loadProject() sets; projectFromJson() leaves it empty: the working
+// directory).
 
 inline constexpr int kProjectFormatVersion = 1;
 
@@ -81,7 +83,12 @@ Graph projectFromJson(const std::string& json, const std::string& source = "proj
 
 // Writes to "<path>.partial" and renames into place, so an interrupted save
 // never leaves a truncated project.
+// Saving leaves the graph's folder as it is: a caller that keeps working
+// on the graph (an editor's "Save As") sets it to the new file's folder.
 void saveProject(const Graph& graph, const std::filesystem::path& path);
 Graph loadProject(const std::filesystem::path& path);
+// The folder a project file is in, as an absolute path (for
+// ProjectSettings::folder).
+std::filesystem::path projectFolder(const std::filesystem::path& file);
 
 }  // namespace puke

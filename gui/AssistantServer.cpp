@@ -185,6 +185,7 @@ std::string AssistantServer::handle(const std::string& line) {
             const puke::DisplaySettings d = viewer_.displaySettings();
             result = {{"json", puke::projectToJson(doc_.graph())},
                       {"file", doc_.path().isEmpty() ? Json(nullptr) : Json(doc_.path().toStdString())},
+                      {"folder", doc_.settings().folder.string()},
                       {"unsaved_changes", doc_.dirty()},
                       {"revision", revision_},
                       {"instance", instance_},

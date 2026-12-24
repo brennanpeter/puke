@@ -283,6 +283,18 @@ static void testFiles() {
     const Graph back = loadProject(path);
     CHECK(projectToJson(back) == projectToJson(g));
 
+    // Loading sets the folder relative paths are taken from (made absolute),
+    // and it isn't saved; JSON on its own has none.
+    CHECK(back.settings().folder == fs::absolute(g_dir));
+    CHECK(projectFromJson(projectToJson(back)).settings().folder.empty());
+    CHECK(readFile(path).find("settings") == std::string::npos);
+    CHECK(back.settings().context(1).folder == back.settings().folder);
+    RenderContext ctx = back.settings().context(1);
+    CHECK(ctx.filePath("in.exr") == (fs::absolute(g_dir) / "in.exr").string());
+    CHECK(ctx.filePath("/abs/in.exr") == "/abs/in.exr" && ctx.filePath("").empty());
+    ctx.folder.clear();
+    CHECK(ctx.filePath("in.exr") == "in.exr");  // no folder: the working directory
+
     // A save that fails leaves the existing file alone.
     add(g, "Grade", "Bad").setParam("x", std::numeric_limits<double>::infinity());
     CHECK_THROWS(saveProject(g, path), "is infinite");
