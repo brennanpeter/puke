@@ -58,7 +58,7 @@ class TempDirTest(unittest.TestCase):
 class GraphTests(unittest.TestCase):
     def test_node_types(self):
         types = puke.node_types()
-        builtin = ["Backdrop", "Blur", "ColorSpace", "Constant", "Crop", "Despill", "FrameBlend", "FrameHold", "Grade", "Keyer", "Merge", "Premult", "Read", "Reformat", "Roto", "Shuffle", "TimeOffset", "Transform", "Unpremult", "Write"]
+        builtin = ["Backdrop", "Blur", "ColorSpace", "Constant", "Crop", "Despill", "FrameBlend", "FrameHold", "Grade", "Keyer", "Merge", "Premult", "Read", "Reformat", "Roto", "Shuffle", "TimeOffset", "Tracker", "Transform", "Unpremult", "Write"]
         self.assertEqual(types[:len(builtin)], builtin)
         self.assertTrue(all(t.startswith("ofx:") for t in types[len(builtin):]))
 
@@ -525,6 +525,47 @@ class ProjectTests(TempDirTest):
         self.assertFalse(n.animated("gamma"))
         self.assertEqual(n["gamma"], 2.0)
         self.assertEqual(n.keys("gamma"), [])
+
+    def test_track(self):
+        # A soft disc moving 2 pixels right and 1 down a frame.
+        g = puke.Graph()
+        g.format = (96, 64)
+        bg = g.create("Constant", "BG")
+        disc = g.create("Roto", "Disc", output="rgba", feather=4,
+                        shape="M 50 30 C 50 35.5 45.5 40 40 40 C 34.5 40 30 35.5 30 30 "
+                              "C 30 24.5 34.5 20 40 20 C 45.5 20 50 24.5 50 30 Z")
+        g.connect(bg, disc)
+        move = g.create("Transform", "Move")
+        g.connect(disc, move)
+        move.set_key("translate", 1, (0, 0), "linear")
+        move.set_key("translate", 9, (16, 8), "linear")
+        t = g.create("Tracker", "T")
+        g.connect(move, t)
+        t["track"] = (40, 30)
+        r = t.track(1, 9)
+        self.assertEqual(r["stopped"], "")
+        self.assertEqual([k[0] for k in r["keys"]], [float(f) for f in range(1, 10)])
+        for frame, (x, y), score in r["keys"]:
+            self.assertAlmostEqual(x, 40 + 2 * (frame - 1), delta=0.05)
+            self.assertAlmostEqual(y, 30 + (frame - 1), delta=0.05)
+            self.assertGreater(score, 0.95)
+        # Keyed on every frame, linear; the Tracker can then stabilize.
+        keys = t.keys("track")
+        self.assertEqual(len(keys), 9)
+        self.assertTrue(all(k[2] == "linear" for k in keys))
+        t["mode"] = "stabilize"
+        t["reference_frame"] = 1
+        e = puke.Engine()
+        held = e.render(t, frame=9, region=puke.Box(38, 28, 42, 32)).stats()
+        self.assertGreater(held["R"]["min"], 0.9)  # the disc's middle, back where it started
+        # Without apply, nothing's keyed.
+        t2 = g.create("Tracker", "T2")
+        g.connect(move, t2)
+        t2["track"] = (40, 30)
+        self.assertEqual(len(t2.track(1, 3, apply=False)["keys"]), 3)
+        self.assertFalse(t2.animated("track"))
+        with self.assertRaisesRegex(puke.Error, "only Tracker nodes track"):
+            move.track(1, 3)
 
     def test_proxy(self):
         g = puke.Graph()

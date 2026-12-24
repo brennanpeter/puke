@@ -145,7 +145,7 @@ std::vector<std::uint64_t> computeHashes(const Snapshot& animated, const RenderC
             for (double f : inputFrames(e, animated.entries()[i].curves.get(), ctx, j).others)
                 h.add(f).add(computeHashes(animated.upTo(in), atFrame(ctx, f)).back());
         }
-        inNode(e, "hash", [&] { e.node->appendHash(h, ctx); });
+        inNode(e, "hash", [&] { e.node->appendHash(h, ctx); }, {}, animated.entries()[i].curves.get());
         hashes[i] = h.value();
     }
     return hashes;

@@ -36,6 +36,7 @@ add_library(puke_core
     src/nodes/RotoNode.cpp
     src/nodes/ShuffleNode.cpp
     src/nodes/TimeNodes.cpp
+    src/nodes/TrackerNode.cpp
     src/nodes/WriteNode.cpp
     src/nodes/DespillNode.cpp
     src/nodes/GradeNode.cpp

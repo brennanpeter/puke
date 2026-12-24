@@ -110,6 +110,24 @@ async def main():
             check("Assistant: animate" in msg, f"undo: {msg}")
             check("mix" not in data(await call("get_graph"))["nodes"][1].get("animated", {}), "keys undone")
 
+            # Tracking: worked out on the server's copy, keyed in puke_gui as one undo step.
+            data(await call("create_node", type="Roto", name="Dot", inputs=["BG"], params={
+                "output": "rgba", "feather": 3,
+                "shape": "M 22 18 C 22 21.3 19.3 24 16 24 C 12.7 24 10 21.3 10 18 C 10 14.7 12.7 12 16 12 C 19.3 12 22 14.7 22 18 Z"}))
+            data(await call("create_node", type="Transform", name="Slide", inputs=["Dot"]))
+            data(await call("set_keys", node="Slide", param="translate", keys=[[1, [0, 0]], [4, [6, 3]]],
+                            interpolation="linear"))
+            data(await call("create_node", type="Tracker", name="Track", inputs=["Slide"],
+                            params={"track": [16, 18], "pattern_size": 15, "search_size": 31}))
+            t = data(await call("track", node="Track", first_frame=1, last_frame=4))
+            check(t["frames_tracked"] == 4 and "stopped" not in t, f"tracked in puke_gui: {t}")
+            track = next(n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Track")
+            check("track" in track.get("animated", {}), f"keyed in puke_gui: {track}")
+            msg = text(await call("undo"))
+            check("Assistant: animate Track.track" in msg, f"one undo step: {msg}")
+            for n in ("Track", "Slide", "Dot"):
+                text(await call("delete_node", node=n))
+
             # Saving; unsaved work isn't discarded unasked.
             msg = text(await call("save_project", path="live.puke"))
             check((root / "live.puke").is_file() and "live.puke" in msg, f"saved: {msg}")

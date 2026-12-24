@@ -600,6 +600,27 @@ def build_server(session: Session) -> MCPServer:
         return {"node": node, "param": param, "keys": s.node(node).keys(param)}
 
     @mcp.tool()
+    def track(node: str, first_frame: int, last_frame: int) -> dict[str, Any]:
+        """Tracker nodes: follows the tracked feature from first_frame to last_frame (either way),
+        starting from its `track` position at first_frame, and keys `track` on every frame tracked.
+        Set `track` on first_frame to the feature first (a corner or spot with detail around it).
+        Says where and why it stopped if it couldn't follow the feature all the way."""
+        n = s.node(node)
+        if n.type != "Tracker":
+            raise ValueError(f"{node} is a {n.type}; only Tracker nodes track")
+        r = n.track(first_frame, last_frame, apply=False)  # on this server's copy; keyed through the backend
+        keys = [[f, list(p)] for f, p, _ in r["keys"]]
+        s.backend.set_keys(node, "track", keys, "linear")
+        scores = [score for _, _, score in r["keys"][1:]]
+        out: dict[str, Any] = {"node": node, "frames_tracked": len(keys),
+                               "last_frame_tracked": keys[-1][0] if keys else None}
+        if scores:
+            out["worst_score"] = round(min(scores), 3)
+        if r["stopped"]:
+            out["stopped"] = r["stopped"]
+        return out
+
+    @mcp.tool()
     def connect(source: str, target: str, input: int = 0) -> dict[str, Any]:
         """Feeds node `source` into input `input` of node `target` (Merge: 0 is B, 1 is A)."""
         s.backend.connect(source, target, input)

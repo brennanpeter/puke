@@ -112,7 +112,7 @@ async def main():
 
         tools = {t.name for t in (await session.list_tools()).tools}
         expected = {"list_node_types", "describe_node_type", "color_spaces", "get_graph", "set_project", "create_node",
-                    "set_params", "reset_params", "set_keys", "connect", "disconnect", "rename_node", "delete_node",
+                    "set_params", "reset_params", "set_keys", "track", "connect", "disconnect", "rename_node", "delete_node",
                     "undo", "image_info", "view", "pixel_stats", "list_files", "new_project", "load_project",
                     "save_project", "render_writes"}
         check(expected <= tools, f"tools: missing {expected - tools}")
@@ -198,6 +198,29 @@ async def main():
         check("Comp" in msg, f"delete says who lost an input: {msg}")
         await call("undo")
         check(len(data(await call("get_graph"))["nodes"]) == 4, "delete undone")
+
+        # Tracking: a soft dot moving 2 pixels right a frame.
+        data(await call("create_node", type="Roto", name="Dot", inputs=["BG"], params={
+            "output": "rgba", "feather": 3,
+            "shape": "M 22 18 C 22 21.3 19.3 24 16 24 C 12.7 24 10 21.3 10 18 C 10 14.7 12.7 12 16 12 C 19.3 12 22 14.7 22 18 Z"}))
+        data(await call("create_node", type="Transform", name="Slide", inputs=["Dot"]))
+        data(await call("set_keys", node="Slide", param="translate", keys=[[1001, [0, 0]], [1005, [8, 0]]],
+                        interpolation="linear"))
+        data(await call("create_node", type="Tracker", name="Track", inputs=["Slide"],
+                        params={"track": [16, 18], "pattern_size": 15, "search_size": 31}))
+        t = data(await call("track", node="Track", first_frame=1001, last_frame=1005))
+        check(t["frames_tracked"] == 5 and t["last_frame_tracked"] == 1005 and "stopped" not in t
+              and t["worst_score"] > 0.95, f"tracked: {t}")
+        keys = data(await call("get_graph"))["nodes"]
+        track = next(n for n in keys if n["name"] == "Track")
+        check("track" in track.get("animated", {}), f"track keyed: {track}")
+        r = await call("track", node="Slide", first_frame=1001, last_frame=1002)
+        check(field(r, "is_error") and "only Tracker nodes track" in text(r), "only Trackers track")
+        msg = text(await call("undo"))
+        check("track" not in next(n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Track").get("animated", {}),
+              f"tracking is one undo step: {msg}")
+        for n in ("Track", "Slide", "Dot"):
+            text(await call("delete_node", node=n))
 
         # Saving, loading, rendering.
         r = await call("save_project")
