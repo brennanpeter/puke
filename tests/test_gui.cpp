@@ -1269,6 +1269,38 @@ int main(int argc, char** argv) {
             CHECK(!find<ParamInteractWidget>(w.properties(), "interact_level"));
         }
 
+        // --- An OFX 1.5 overlay drawn with the Draw suite: painted with a
+        // QPainter, so it shows even here, with no OpenGL.
+        {
+            puke::Node& read1 = *doc.graph().find("Read1");
+            puke::Node& marker = doc.createNode("ofx:org.puke.test.Marker", {1600, 0}, &read1);
+            doc.setViewed(&marker);
+            doc.setSelected(&read1);  // no overlay yet
+            CHECK(waitFor([&] { return !viewer.busy(); }));
+            ViewerCanvas* canvas = viewer.canvas();
+            canvas->fit();
+            QApplication::processEvents();
+            // The marker's point is canonical (20, 20): puke (20, 90 - 20). Its
+            // square (17..23 each way) is white; its line strip red, from the
+            // point 10 right, then 10 up (puke: y 70 to 60).
+            auto pixel = [&](const QImage& img, QPointF image) {
+                return img.pixelColor((canvas->toWidget(image) * img.devicePixelRatio()).toPoint());
+            };
+            auto anyRed = [&](const QImage& img) {
+                for (double y = 69; y > 61; y -= 0.25)
+                    if (const QColor c = pixel(img, {30, y}); c.red() > 200 && c.green() < 60 && c.blue() < 60) return true;
+                return false;
+            };
+            const QImage before = canvas->grab().toImage();
+            doc.setSelected(&marker);
+            QApplication::processEvents();
+            const QImage after = canvas->grab().toImage();
+            CHECK(pixel(after, {18, 72}) == QColor(Qt::white) && pixel(before, {18, 72}) != QColor(Qt::white));
+            CHECK(anyRed(after) && !anyRed(before));
+            doc.removeNode(marker);
+            QApplication::processEvents();
+        }
+
         // --- Caching ahead gives way to the screen: a background frame stuck
         // in a slow plugin (Stall, from frame 2 on) is cancelled when an edit
         // needs the viewer, rather than making it wait for the frame.

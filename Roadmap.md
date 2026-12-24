@@ -119,6 +119,11 @@ Key decisions:
   plugin draws over the viewer with OpenGL (offscreen, composited; skipped
   where no OpenGL context can be made) and gets pen and key events first;
   values it sets are undoable edits.
+- [x] **OFX 1.5 Draw suite**: overlays a plugin gives as OverlayInteractV2
+  draw with the Draw suite (lines, shapes, text) onto a QPainter, so they
+  show without OpenGL; puke prefers them to a plugin's OpenGL overlay.
+  The OpenFX headers are release 1.5.1; the host still reports API 1.4,
+  as it doesn't host the rest of 1.5 (colour management, GPU rendering).
 - [x] **MCP server** (`python/puke_mcp.py`) for AI assistants, on the
   Python module: node types with descriptions and parameter hints, graph
   edits with undo, previews through the viewer's display transform
@@ -136,8 +141,7 @@ Key decisions:
 In planned order. Items further down are less settled.
 
 ### 1. GUI, fourth milestone
-- **OFX 1.5 Draw suite**: overlays drawn without OpenGL, for plugins that
-  use it (needs the OFX 1.5 headers).
+- Done: **OFX 1.5 Draw suite** (see above).
 - Done: the viewer caches the range's frames ahead in the background,
   and an edit drops only the cached frames it changes (each is kept with
   the engine's render key, `Engine::renderKey`).

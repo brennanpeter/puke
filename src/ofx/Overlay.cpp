@@ -7,6 +7,8 @@
 
 #include "OfxInternal.h"
 #include "OfxNode.h"
+#include "ofxDrawSuite.h"
+#include "ofxImageEffect.h"
 #include "ofxInteract.h"
 #include "ofxKeySyms.h"
 #include "ofxOld.h"  // kOfxInteractPropViewportSize: deprecated, but older plugins read it
@@ -25,6 +27,7 @@ struct Overlay::Impl {
     OfxNode* node = nullptr;
     OfxPluginEntryPoint* entry = nullptr;
     Param* param = nullptr;  // a parameter interact's parameter; null for an overlay
+    bool drawSuite = false;  // drawn with the Draw suite (OverlayInteractV2), not OpenGL
     InteractProps props;
     bool redraw = false;
 
@@ -61,6 +64,98 @@ OfxStatus interactGetPropertySet(OfxInteractHandle h, OfxPropertySetHandle* out)
 
 const OfxInteractSuiteV1 kInteractSuite{interactSwapBuffers, interactRedraw, interactGetPropertySet};
 
+// ---------------------------------------------------------------- draw suite
+
+// What an OfxDrawContextHandle points at, during one draw action.
+struct DrawContext {
+    Painter* painter;
+    const Overlay::View* view;
+};
+// The draw in progress on this thread: handles are only good during it.
+thread_local DrawContext* currentDraw = nullptr;
+
+DrawContext* drawContext(OfxDrawContextHandle h) {
+    auto* dc = reinterpret_cast<DrawContext*>(h);
+    return dc && dc == currentDraw ? dc : nullptr;
+}
+
+OfxStatus drawGetColour(OfxDrawContextHandle h, OfxStandardColour which, OfxRGBAColourF* colour) {
+    DrawContext* dc = drawContext(h);
+    if (!dc) return kOfxStatFailed;
+    if (!colour) return kOfxStatErrValue;
+    // The viewer's background, and white or yellows for the rest, as overlays
+    // drawn over images usually are.
+    const auto& bg = dc->view->background;
+    Painter::Colour c;
+    switch (which) {
+        case kOfxStandardColourOverlayBackground: c = {float(bg[0]), float(bg[1]), float(bg[2]), 1}; break;
+        case kOfxStandardColourOverlayActive: c = {1.0f, 1.0f, 0.4f, 1}; break;
+        case kOfxStandardColourOverlaySelected: c = {1.0f, 0.75f, 0.2f, 1}; break;
+        case kOfxStandardColourOverlayDeselected: c = {1, 1, 1, 1}; break;
+        case kOfxStandardColourOverlayMarqueeFG: c = {1, 1, 1, 1}; break;
+        case kOfxStandardColourOverlayMarqueeBG: c = {0, 0, 0, 0.5f}; break;
+        case kOfxStandardColourOverlayText: c = {1, 1, 1, 1}; break;
+        default: return kOfxStatErrValue;
+    }
+    *colour = {c[0], c[1], c[2], c[3]};
+    return kOfxStatOK;
+}
+
+OfxStatus drawSetColour(OfxDrawContextHandle h, const OfxRGBAColourF* colour) {
+    DrawContext* dc = drawContext(h);
+    if (!dc) return kOfxStatFailed;
+    if (!colour) return kOfxStatErrValue;
+    dc->painter->setColour({colour->r, colour->g, colour->b, colour->a});
+    return kOfxStatOK;
+}
+
+OfxStatus drawSetLineWidth(OfxDrawContextHandle h, float width) {
+    DrawContext* dc = drawContext(h);
+    if (!dc) return kOfxStatFailed;
+    dc->painter->setLineWidth(std::max(0.0f, width));
+    return kOfxStatOK;
+}
+
+OfxStatus drawSetLineStipple(OfxDrawContextHandle h, OfxDrawLineStipplePattern pattern) {
+    DrawContext* dc = drawContext(h);
+    if (!dc) return kOfxStatFailed;
+    if (pattern < kOfxDrawLineStipplePatternSolid || pattern > kOfxDrawLineStipplePatternDotDash)
+        return kOfxStatErrValue;
+    dc->painter->setLineStipple(static_cast<Painter::Stipple>(pattern));
+    return kOfxStatOK;
+}
+
+OfxStatus drawDraw(OfxDrawContextHandle h, OfxDrawPrimitive primitive, const OfxPointD* points, int count) {
+    DrawContext* dc = drawContext(h);
+    if (!dc) return kOfxStatFailed;
+    if (!points || count < 0) return kOfxStatErrValue;
+    bool valid = false;
+    switch (primitive) {
+        case kOfxDrawPrimitiveLines: valid = count >= 2 && count % 2 == 0; break;
+        case kOfxDrawPrimitiveLineStrip:
+        case kOfxDrawPrimitiveLineLoop: valid = count >= 2; break;
+        case kOfxDrawPrimitiveRectangle:
+        case kOfxDrawPrimitiveEllipse: valid = count == 2; break;
+        case kOfxDrawPrimitivePolygon: valid = count >= 3; break;
+        default: break;
+    }
+    if (!valid) return kOfxStatErrValue;
+    std::vector<Painter::Point> pts(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) pts[i] = {points[i].x, points[i].y};
+    dc->painter->draw(static_cast<Painter::Primitive>(primitive), pts);
+    return kOfxStatOK;
+}
+
+OfxStatus drawText(OfxDrawContextHandle h, const char* text, const OfxPointD* pos, int alignment) {
+    DrawContext* dc = drawContext(h);
+    if (!dc) return kOfxStatFailed;
+    if (!text || !pos) return kOfxStatErrValue;
+    dc->painter->drawText(text, {pos->x, pos->y}, alignment);
+    return kOfxStatOK;
+}
+
+const OfxDrawSuiteV1 kDrawSuite{drawGetColour, drawSetColour, drawSetLineWidth, drawSetLineStipple, drawDraw, drawText};
+
 // Interact descriptors, described once per plugin and interact (the
 // overlay, or a parameter's by its name).
 std::mutex descriptorsMutex;
@@ -96,6 +191,7 @@ int keySym(Overlay::Key key, const std::string& text) {
 }  // namespace
 
 const void* interactSuite() { return &kInteractSuite; }
+const void* drawSuite() { return &kDrawSuite; }
 
 // Where values a plugin sets during an interact event go (see OfxNode).
 InteractEdit*& currentInteractEdit() {
@@ -153,15 +249,25 @@ std::unique_ptr<Overlay> Overlay::create(Node& node) {
     auto* ofxNode = dynamic_cast<OfxNode*>(&node);
     if (!ofxNode) return nullptr;
     Plugin& plugin = ofxNode->plugin_;
+    // An OFX 1.5 overlay, drawn with the Draw suite, if the plugin has one;
+    // otherwise an OpenGL one.
     void* entry = nullptr;
+    bool drawSuite = false;
     {
         std::lock_guard lock(plugin.contextDescriptor->mutex());
-        if (const Property* p = plugin.contextDescriptor->find(kOfxImageEffectPluginPropOverlayInteractV1))
-            if (p->type == Property::Type::Pointer && !p->pointers.empty()) entry = p->pointers[0];
+        for (const char* prop : {kOfxImageEffectPluginPropOverlayInteractV2, kOfxImageEffectPluginPropOverlayInteractV1}) {
+            const Property* p = plugin.contextDescriptor->find(prop);
+            if (p && p->type == Property::Type::Pointer && !p->pointers.empty() && p->pointers[0]) {
+                entry = p->pointers[0];
+                drawSuite = prop == std::string(kOfxImageEffectPluginPropOverlayInteractV2);
+                break;
+            }
+        }
     }
     if (!entry) return nullptr;
-    auto impl = Impl::make(*ofxNode, entry, {});
+    auto impl = Impl::make(*ofxNode, entry, drawSuite ? "<overlay v2>" : "");
     if (!impl) return nullptr;
+    impl->drawSuite = drawSuite;
     return std::unique_ptr<Overlay>(new Overlay(node, std::move(impl)));
 }
 
@@ -225,9 +331,21 @@ std::array<double, 4> Overlay::canonicalRect(const View& view, double left, doub
     return {left, view.flipY - bottom, right, view.flipY - top};
 }
 
+bool Overlay::usesDrawSuite() const { return impl_->drawSuite; }
+
 void Overlay::draw(const View& view) {
     PropertySet args;
     impl_->call(kOfxInteractActionDraw, &args, view, nullptr);
+}
+
+void Overlay::draw(const View& view, Painter& painter) {
+    DrawContext dc{&painter, &view};
+    PropertySet args;
+    args.setPointer(kOfxInteractPropDrawContext, 0, &dc);
+    DrawContext* previous = currentDraw;
+    currentDraw = &dc;
+    impl_->call(kOfxInteractActionDraw, &args, view, nullptr);
+    currentDraw = previous;
 }
 
 OfxStatus Overlay::Impl::pen(const char* action, const View& view, double x, double y, const Edit* edit) {

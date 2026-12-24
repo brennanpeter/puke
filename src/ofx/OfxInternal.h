@@ -198,8 +198,9 @@ struct InteractEdit {
     const std::function<void(const std::string&, ParamValue)>* edit;
 };
 InteractEdit*& currentInteractEdit();
-// The OfxInteractSuiteV1 (Overlay.cpp).
+// The OfxInteractSuiteV1 and OfxDrawSuiteV1 (Overlay.cpp).
 const void* interactSuite();
+const void* drawSuite();
 struct ScopedContext {
     explicit ScopedContext(CallContext* c);
     ~ScopedContext();

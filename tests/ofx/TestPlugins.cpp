@@ -15,6 +15,11 @@
 //   org.puke.test.Point         Filter, passes its input through. An overlay
 //                               (a point dragged in the viewer) and a
 //                               parameter interact (a "level" bar).
+//   org.puke.test.Marker        Filter, passes its input through. An OFX 1.5
+//                               overlay drawn with the Draw suite (and an
+//                               OpenGL one, which a 1.5 host shouldn't use):
+//                               shapes around its point, then text saying
+//                               whether the suite's checks passed.
 //   org.puke.test.Stall         Filter, passes its input through. From frame 2
 //                               on, its render waits until the host's abort()
 //                               says stop (giving up after 10 seconds), then
@@ -30,6 +35,7 @@
 #include <thread>
 
 #include "ofxCore.h"
+#include "ofxDrawSuite.h"
 #include "ofxImageEffect.h"
 #include "ofxInteract.h"
 #include "ofxKeySyms.h"
@@ -55,6 +61,7 @@ const OfxImageEffectSuiteV1* gEffect = nullptr;
 const OfxParameterSuiteV1* gParam = nullptr;
 const OfxMessageSuiteV1* gMessage = nullptr;
 const OfxInteractSuiteV1* gInteract = nullptr;
+const OfxDrawSuiteV1* gDraw = nullptr;  // null on hosts before OFX 1.5
 
 void setHost(OfxHost* host) {
     gHost = host;
@@ -63,6 +70,7 @@ void setHost(OfxHost* host) {
     gParam = static_cast<const OfxParameterSuiteV1*>(host->fetchSuite(host->host, kOfxParameterSuite, 1));
     gMessage = static_cast<const OfxMessageSuiteV1*>(host->fetchSuite(host->host, kOfxMessageSuite, 1));
     gInteract = static_cast<const OfxInteractSuiteV1*>(host->fetchSuite(host->host, kOfxInteractSuite, 1));
+    gDraw = static_cast<const OfxDrawSuiteV1*>(host->fetchSuite(host->host, kOfxDrawSuite, 1));
 }
 
 OfxStatus fail(OfxImageEffectHandle effect, const std::string& msg) {
@@ -607,6 +615,135 @@ OfxStatus pointMain(const char* action, const void* handle, OfxPropertySetHandle
     return kOfxStatReplyDefault;
 }
 
+// ================================================================ Marker
+
+struct MarkerState {
+    OfxDrawContextHandle lastContext = nullptr;  // from the last draw, now stale
+    bool staleFailed = true;                     // using it outside a draw failed
+};
+
+// Draws, around the "point" parameter (canonical coordinates): a filled
+// 6x6 square in the host's deselected colour; a red, 2-pixel dashed line
+// strip from the point 10 right then 10 up; a 16-wide ellipse outline; and
+// "checks ok" (or what failed) centred on the baseline 12 below the point.
+// The pen, anywhere, tries the last draw's context: it must fail.
+OfxStatus markerOverlayMain(const char* action, const void* handle, OfxPropertySetHandle in, OfxPropertySetHandle) {
+    auto interact = static_cast<OfxInteractHandle>(const_cast<void*>(handle));
+    OfxPropertySetHandle props;
+    gInteract->interactGetPropertySet(interact, &props);
+    if (!std::strcmp(action, kOfxActionDescribe)) return kOfxStatOK;
+    if (!std::strcmp(action, kOfxActionCreateInstance)) {
+        gProp->propSetPointer(props, kOfxPropInstanceData, 0, new MarkerState);
+        return kOfxStatOK;
+    }
+    void* data = nullptr;
+    gProp->propGetPointer(props, kOfxPropInstanceData, 0, &data);
+    auto* state = static_cast<MarkerState*>(data);
+    if (!std::strcmp(action, kOfxActionDestroyInstance)) {
+        delete state;
+        return kOfxStatOK;
+    }
+    if (!std::strcmp(action, kOfxInteractActionPenDown)) {
+        const OfxRGBAColourF red{1, 0, 0, 1};
+        if (state->lastContext && gDraw->setColour(state->lastContext, &red) != kOfxStatFailed)
+            state->staleFailed = false;
+        return kOfxStatReplyDefault;
+    }
+    if (std::strcmp(action, kOfxInteractActionDraw)) return kOfxStatReplyDefault;
+
+    void* ctx = nullptr;
+    gProp->propGetPointer(in, kOfxInteractPropDrawContext, 0, &ctx);
+    if (!gDraw || !ctx) return kOfxStatFailed;
+    auto dc = static_cast<OfxDrawContextHandle>(ctx);
+    state->lastContext = dc;
+    void* effect = nullptr;
+    gProp->propGetPointer(in, kOfxPropEffectInstance, 0, &effect);
+    double px = 0, py = 0;
+    gParam->paramGetValue(param(static_cast<OfxImageEffectHandle>(effect), "point"), &px, &py);
+
+    std::string failed;
+    auto expect = [&](bool ok, const char* what) {
+        if (!ok) failed += failed.empty() ? what : std::string(", ") + what;
+    };
+    OfxRGBAColourF c{};
+    expect(gDraw->getColour(dc, kOfxStandardColourOverlayDeselected, &c) == kOfxStatOK, "getColour");
+    expect(gDraw->setColour(dc, &c) == kOfxStatOK, "setColour");
+    const OfxPointD square[2] = {{px - 3, py - 3}, {px + 3, py + 3}};
+    expect(gDraw->draw(dc, kOfxDrawPrimitiveRectangle, square, 2) == kOfxStatOK, "rectangle");
+
+    const OfxRGBAColourF red{1, 0, 0, 1};
+    gDraw->setColour(dc, &red);
+    expect(gDraw->setLineWidth(dc, 2) == kOfxStatOK, "setLineWidth");
+    expect(gDraw->setLineStipple(dc, kOfxDrawLineStipplePatternDash) == kOfxStatOK, "setLineStipple");
+    const OfxPointD strip[3] = {{px, py}, {px + 10, py}, {px + 10, py + 10}};
+    expect(gDraw->draw(dc, kOfxDrawPrimitiveLineStrip, strip, 3) == kOfxStatOK, "line strip");
+    gDraw->setLineStipple(dc, kOfxDrawLineStipplePatternSolid);
+    const OfxPointD ellipse[2] = {{px - 8, py - 8}, {px + 8, py + 8}};
+    expect(gDraw->draw(dc, kOfxDrawPrimitiveEllipse, ellipse, 2) == kOfxStatOK, "ellipse");
+
+    // Bad arguments are refused.
+    expect(gDraw->draw(dc, kOfxDrawPrimitiveLines, strip, 3) == kOfxStatErrValue, "odd lines");
+    expect(gDraw->draw(dc, kOfxDrawPrimitiveRectangle, strip, 3) == kOfxStatErrValue, "3-point rectangle");
+    expect(gDraw->draw(dc, kOfxDrawPrimitivePolygon, strip, 2) == kOfxStatErrValue, "2-point polygon");
+    expect(gDraw->draw(dc, static_cast<OfxDrawPrimitive>(99), strip, 2) == kOfxStatErrValue, "bad primitive");
+    expect(gDraw->getColour(dc, static_cast<OfxStandardColour>(99), &c) == kOfxStatErrValue, "bad colour");
+    expect(gDraw->setLineStipple(dc, static_cast<OfxDrawLineStipplePattern>(99)) == kOfxStatErrValue, "bad stipple");
+    expect(gDraw->drawText(dc, nullptr, &strip[0], 0) == kOfxStatErrValue, "no text");
+    expect(state->staleFailed, "stale context");
+
+    gDraw->setColour(dc, &c);
+    const OfxPointD at{px, py - 12};
+    gDraw->drawText(dc, failed.empty() ? "checks ok" : ("failed: " + failed).c_str(), &at,
+                    kOfxDrawTextAlignmentCenterH | kOfxDrawTextAlignmentBaseline);
+    return kOfxStatOK;
+}
+
+// The OpenGL overlay a host before OFX 1.5 would use: draws nothing here,
+// so a host that wrongly picks it draws no marker.
+OfxStatus markerGLOverlayMain(const char* action, const void*, OfxPropertySetHandle, OfxPropertySetHandle) {
+    if (!std::strcmp(action, kOfxActionDescribe) || !std::strcmp(action, kOfxActionCreateInstance) ||
+        !std::strcmp(action, kOfxActionDestroyInstance) || !std::strcmp(action, kOfxInteractActionDraw))
+        return kOfxStatOK;
+    return kOfxStatReplyDefault;
+}
+
+OfxStatus markerMain(const char* action, const void* handle, OfxPropertySetHandle in, OfxPropertySetHandle) {
+    auto e = static_cast<OfxImageEffectHandle>(const_cast<void*>(handle));
+    if (!std::strcmp(action, kOfxActionDescribe)) {
+        describeCommon(e, "Test Marker", kOfxImageEffectContextFilter, kOfxBitDepthFloat,
+                       kOfxImageEffectRenderFullySafe, 1);
+        gProp->propSetPointer(effectProps(e), kOfxImageEffectPluginPropOverlayInteractV1, 0,
+                              reinterpret_cast<void*>(&markerGLOverlayMain));
+        gProp->propSetPointer(effectProps(e), kOfxImageEffectPluginPropOverlayInteractV2, 0,
+                              reinterpret_cast<void*>(&markerOverlayMain));
+        return kOfxStatOK;
+    }
+    if (!std::strcmp(action, kOfxImageEffectActionDescribeInContext)) {
+        defineClip(e, kOfxImageEffectOutputClipName, kOfxImageComponentRGBA);
+        defineClip(e, kOfxImageEffectSimpleSourceClipName, kOfxImageComponentRGBA);
+        OfxPropertySetHandle p = defineParam(e, kOfxParamTypeDouble2D, "point");
+        gProp->propSetDouble(p, kOfxParamPropDefault, 0, 20.0);
+        gProp->propSetDouble(p, kOfxParamPropDefault, 1, 20.0);
+        return kOfxStatOK;
+    }
+    if (!std::strcmp(action, kOfxImageEffectActionRender)) {  // passes its input through
+        OfxTime t;
+        OfxRectI w;
+        renderArgs(in, t, w);
+        Img src, dst;
+        if (!dst.fetch(e, kOfxImageEffectOutputClipName, t) || !src.fetch(e, kOfxImageEffectSimpleSourceClipName, t))
+            return fail(e, "missing image");
+        for (int y = w.y1; y < w.y2; ++y)
+            for (int x = w.x1; x < w.x2; ++x) {
+                float* d = dst.at(x, y);
+                if (src.inside(x, y)) std::memcpy(d, src.at(x, y), 4 * sizeof(float));
+                else std::memset(d, 0, 4 * sizeof(float));
+            }
+        return kOfxStatOK;
+    }
+    return kOfxStatReplyDefault;
+}
+
 // ================================================================ Stall
 
 OfxStatus stallMain(const char* action, const void* handle, OfxPropertySetHandle in, OfxPropertySetHandle) {
@@ -679,6 +816,7 @@ OfxPlugin plugins[] = {
     {kOfxImageEffectPluginApi, 1, "org.puke.test.Transition", 1, 0, setHost, transitionMain},
     {kOfxImageEffectPluginApi, 1, "org.puke.test.Point", 1, 0, setHost, pointMain},
     {kOfxImageEffectPluginApi, 1, "org.puke.test.Stall", 1, 0, setHost, stallMain},
+    {kOfxImageEffectPluginApi, 1, "org.puke.test.Marker", 1, 0, setHost, markerMain},
 };
 
 }  // namespace

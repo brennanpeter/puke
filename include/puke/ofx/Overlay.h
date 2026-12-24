@@ -4,14 +4,48 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "puke/graph/Node.h"
 
 namespace puke::ofx {
 
+// What an overlay draws with when its plugin uses the OFX 1.5 Draw suite
+// instead of OpenGL: a user interface implements it on its own drawing
+// surface. Points are OFX canonical coordinates (y up), as the plugin gives
+// them; map them to the surface as Overlay::canonicalRect() describes.
+class Painter {
+public:
+    virtual ~Painter() = default;
+
+    struct Point {
+        double x, y;
+    };
+    using Colour = std::array<float, 4>;  // RGBA, not premultiplied
+    enum class Stipple { Solid, Dot, Dash, AltDash, DotDash };
+    // As OpenGL's: Lines pairs points into separate lines, LineStrip joins
+    // them, LineLoop closes the strip; Polygon is filled. Rectangle (filled)
+    // and Ellipse (outline) fit the box with two opposite corners given.
+    enum class Primitive { Lines, LineStrip, LineLoop, Rectangle, Polygon, Ellipse };
+    // Where text goes relative to its point (OFX's flags, which combine):
+    // Left/Right/both (centred) across; Top/Bottom/Baseline/Top|Baseline
+    // (centred) up and down. None: left, on the baseline.
+    enum Align : int { Left = 1, Right = 2, Top = 4, Bottom = 8, Baseline = 16 };
+
+    // For what follows: lines, filled shapes and text, drawn "over".
+    virtual void setColour(const Colour& colour) = 0;
+    // Screen pixels; 0 is a thin (one pixel) line.
+    virtual void setLineWidth(float width) = 0;
+    virtual void setLineStipple(Stipple stipple) = 0;
+    virtual void draw(Primitive primitive, const std::vector<Point>& points) = 0;
+    // `text` is UTF-8, in the host's font, not scaled with the image.
+    virtual void drawText(const std::string& text, Point at, int align) = 0;
+};
+
 // An OFX plugin's overlay: what it draws in the viewer over its node, and
-// the mouse and key handling that goes with it (OFX 1.4 overlay interacts,
-// drawn with OpenGL). One per node being shown.
+// the mouse and key handling that goes with it (OFX overlay interacts:
+// drawn with OpenGL, or, for plugins that ask for it, the OFX 1.5 Draw
+// suite). One per node being shown.
 //
 // Coordinates given to it are puke's: full-size image pixels, y down. It
 // converts to OFX canonical coordinates (y up) using View::flipY.
@@ -36,10 +70,15 @@ public:
         Format format;              // the project's
     };
 
-    // Draws. Needs a current OpenGL (compatibility profile) context, with
-    // the projection mapping OFX canonical coordinates to the viewport:
-    // see canonicalRect().
+    // Whether the plugin draws this overlay with the Draw suite (it gave an
+    // OFX 1.5 OverlayInteractV2, which puke prefers) rather than OpenGL.
+    bool usesDrawSuite() const;
+    // Draws with OpenGL. Needs a current OpenGL (compatibility profile)
+    // context, with the projection mapping OFX canonical coordinates to the
+    // viewport: see canonicalRect().
     void draw(const View& view);
+    // Draws with the Draw suite, onto `painter`.
+    void draw(const View& view, Painter& painter);
     // The canonical rectangle (left, bottom, right, top) the viewport shows,
     // given where its corners are in puke's image coordinates. For glOrtho.
     static std::array<double, 4> canonicalRect(const View& view, double imageLeft, double imageTop,
