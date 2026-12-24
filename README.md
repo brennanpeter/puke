@@ -20,7 +20,7 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   EXR-style data and display windows.
 - **Nodes**: Read, Write, Constant, Grade, Merge, Transform, Crop,
   Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Keyer,
-  Despill, TimeOffset, FrameHold, FrameBlend, Backdrop.
+  Despill, TimeOffset, FrameHold, FrameBlend, Tracker, Backdrop.
 - **OpenFX plugins**: filters, generators and transitions, with plugin
   overlays drawn in the viewer (with OpenGL, or the OFX 1.5 Draw suite)
   and plugins' own parameter controls in the properties panel. Plugins

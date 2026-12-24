@@ -1,5 +1,5 @@
-// Crop, Reformat, Shuffle, Premult/Unpremult, Blur, Keyer, Despill and the
-// time nodes (TimeOffset, FrameHold, FrameBlend).
+// Crop, Reformat, Shuffle, Premult/Unpremult, Blur, Keyer, Despill, the
+// time nodes (TimeOffset, FrameHold, FrameBlend) and Tracker.
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +11,8 @@
 #include "puke/graph/Graph.h"
 #include "puke/nodes/BlurNode.h"
 #include "puke/nodes/Registry.h"
+#include "puke/nodes/TrackerNode.h"
+#include "puke/engine/Snapshot.h"
 
 using namespace puke;
 using test::SourceNode;
@@ -603,6 +605,183 @@ static void testTimeNodesChained() {
     CHECK((img.region() == Box{0, 0, 6, 4}) && near(img.at(0, 0, 0), 5.0f) && near(img.at(5, 0, 0), 2.0f));
 }
 
+namespace {
+
+// A feature to track: a few blobs of different sizes around `centre`,
+// worked out at each pixel's centre, so it moves by fractions of a pixel
+// exactly.
+float feature(double x, double y, Vec2 centre) {
+    const double dx = x - centre[0], dy = y - centre[1];
+    auto blob = [&](double ox, double oy, double size) {
+        return std::exp(-((dx - ox) * (dx - ox) + (dy - oy) * (dy - oy)) / size);
+    };
+    return static_cast<float>(blob(0, 0, 30) + 0.6 * blob(6, -4, 6) + 0.4 * blob(-5, 5, 10));
+}
+
+// The feature's path: frame f at pathAt(f). Frames from `hiddenFrom` on
+// show nothing (the feature's covered).
+Vec2 pathAt(double f) { return {40 + 2.5 * f, 30 + 6 * std::sin(f / 3)}; }
+
+class MovingFeature : public Node {
+public:
+    using Node::Node;
+    double hiddenFrom = 1e9;
+    const char* typeName() const override { return "MovingFeature"; }
+    ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const>) const override {
+        return {Box{0, 0, 120, 60}, Box{0, 0, 120, 60}, ChannelList{"R", "G", "B"}};
+    }
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const>) const override {
+        Image out(region, {"R", "G", "B"});
+        if (ctx.frame >= hiddenFrom) return out;
+        const Vec2 c = pathAt(ctx.frame);
+        for (int y = region.y0; y < region.y1; ++y)
+            for (int x = region.x0; x < region.x1; ++x) {
+                const float v = feature(x + 0.5, y + 0.5, c);
+                for (int k = 0; k < 3; ++k) out.pixel(x, y)[k] = v * (1 + 0.2f * k);
+            }
+        return out;
+    }
+};
+
+Image featureImage(Vec2 centre, float gain = 1, float lift = 0) {
+    Image img(Box{0, 0, 80, 60}, {"R", "G", "B"});
+    for (int y = 0; y < 60; ++y)
+        for (int x = 0; x < 80; ++x)
+            for (int k = 0; k < 3; ++k) img.pixel(x, y)[k] = feature(x + 0.5, y + 0.5, centre) * gain + lift;
+    return img;
+}
+
+bool close(Vec2 a, Vec2 b, double tolerance) {
+    return std::fabs(a[0] - b[0]) < tolerance && std::fabs(a[1] - b[1]) < tolerance;
+}
+
+}  // namespace
+
+static void testFindPattern() {
+    const Image a = featureImage({30, 25});
+    // Moved by a fraction of a pixel, found from a guess a few pixels off.
+    const Image b = featureImage({33.3, 22.4});
+    auto m = findPattern(a, {30, 25}, b, {31, 24}, 21, 41);
+    CHECK(m && close(m->position, {33.3, 22.4}, 0.02) && m->score > 0.99);
+
+    // Brighter and lifted: still found (zero-mean, normalized).
+    m = findPattern(a, {30, 25}, featureImage({33.3, 22.4}, 3, 0.5), {31, 24}, 21, 41);
+    CHECK(m && close(m->position, {33.3, 22.4}, 0.02) && m->score > 0.99);
+
+    // Nothing to follow.
+    std::string why;
+    const Image flat(Box{0, 0, 80, 60}, {"R", "G", "B"});
+    CHECK(!findPattern(flat, {30, 25}, b, {31, 24}, 21, 41, &why) && why.find("flat") != std::string::npos);
+
+    // Moved further than the search area: the best match is on its edge.
+    why.clear();
+    CHECK(!findPattern(a, {30, 25}, featureImage({48, 25}), {30, 25}, 21, 31, &why) &&
+          why.find("edge") != std::string::npos);
+}
+
+static void testTrackFrames() {
+    Graph g;
+    auto& src = g.create<MovingFeature>("Src");
+    auto& tracker = static_cast<TrackerNode&>(add(g, "Tracker", "Tracker1"));
+    g.connect(src, tracker, 0);
+    tracker.setParam("track", pathAt(1));
+
+    // Forwards: the path, to well under a pixel, with good scores.
+    TrackResult r = trackFrames(tracker, g.settings(), 1, 12);
+    CHECK(r.stopped.empty() && r.keys.size() == 12);
+    bool onPath = true;
+    for (const TrackKey& k : r.keys) onPath = onPath && close(k.position, pathAt(k.frame), 0.05) && k.score > 0.95;
+    CHECK(onPath);
+    CHECK(r.keys.front().frame == 1 && r.keys.back().frame == 12);
+
+    // Backwards, from where the track is at frame 12.
+    tracker.setParam("track", pathAt(12));
+    r = trackFrames(tracker, g.settings(), 12, 3);
+    CHECK(r.stopped.empty() && r.keys.size() == 10 && r.keys.back().frame == 3 && close(r.keys.back().position, pathAt(3), 0.05));
+
+    // From the track's value at `first` when it's animated.
+    Curve c;
+    c.setKey(5, pathAt(5));
+    tracker.setCurve("track", c);
+    r = trackFrames(tracker, g.settings(), 5, 7);
+    CHECK(r.keys.size() == 3 && close(r.keys.back().position, pathAt(7), 0.05));
+
+    // The feature covered from frame 8: stops there, keeping the frames before.
+    src.hiddenFrom = 8;
+    tracker.setParam("track", pathAt(1));
+    r = trackFrames(tracker, g.settings(), 1, 12);
+    CHECK(r.keys.size() == 7 && r.keys.back().frame == 7 && r.stopped.find("frame 8") == 0);
+    src.hiddenFrom = 1e9;
+
+    // Cancelled: only the start.
+    std::atomic<bool> cancel{true};
+    int told = 0;
+    r = trackFrames(tracker, g.settings(), 1, 12, &cancel, [&](const TrackKey&) { ++told; });
+    CHECK(r.keys.size() == 1 && r.stopped == "cancelled" && told == 1);
+
+    // Errors.
+    tracker.setParam("search_size", 25);
+    CHECK_THROWS(trackFrames(tracker, g.settings(), 1, 3), "search_size must be bigger than pattern_size");
+    tracker.clearParam("search_size");
+    g.disconnect(tracker, 0);
+    CHECK_THROWS(trackFrames(tracker, g.settings(), 1, 3), "its input isn't connected");
+}
+
+static void testTrackerMoves() {
+    Graph g;
+    auto& src = g.create<SourceNode>("Src", Box{0, 0, 32, 32}, ChannelList{"R", "G", "B", "A"}, coord);
+    Node& tracker = add(g, "Tracker", "Tracker1");
+    g.connect(src, tracker, 0);
+    Curve c;
+    c.setKey(1, Vec2{10, 10});
+    c.setKey(5, Vec2{13, 8});
+    tracker.setCurve("track", c);
+    tracker.setParam("reference_frame", 1);
+    RenderContext at5;
+    at5.frame = 5;
+
+    // None: the input as it is.
+    CHECK(renderChecked(tracker, at5).pixel(4, 4)[0] == coord(4, 4, 0));
+
+    // Stabilize: moved back by (3, -2), so the feature stays where it was on
+    // frame 1. (The data window grows by the cubic filter's reach, 2.)
+    tracker.setParam("mode", std::string("stabilize"));
+    Engine e;
+    CHECK((e.info(tracker, at5).dataWindow == Box{-5, 0, 31, 36}));
+    Image img = renderChecked(tracker, at5);
+    CHECK(near(img.pixel(4, 4)[1], coord(7, 2, 1)));
+    // On the reference frame itself, nothing moves.
+    CHECK(renderChecked(tracker, {}).pixel(4, 4)[0] == coord(4, 4, 0));
+
+    // Match-move: moved with the feature.
+    tracker.setParam("mode", std::string("match-move"));
+    img = renderChecked(tracker, at5);
+    CHECK((img.region() == Box{1, -4, 37, 32}) && near(img.pixel(10, 10)[2], coord(7, 12, 2)));
+
+    // Half size: half as far, as a Transform by the same amount is.
+    RenderContext half = at5;
+    half.scale = 0.5;
+    Node& xf = add(g, "Transform", "Transform1");
+    g.connect(src, xf, 0);
+    xf.setParam("translate", Vec2{3, -2});
+    const Image a = renderChecked(tracker, half), b = renderChecked(xf, half);
+    bool same = a.region() == b.region();
+    for (int y = a.region().y0; same && y < a.region().y1; ++y)
+        for (int x = a.region().x0; x < a.region().x1; ++x) same = same && a.pixel(x, y)[0] == b.pixel(x, y)[0];
+    CHECK(same && !a.region().empty());
+
+    // Editing the track at the reference frame alone changes frame 5's
+    // image, and its cache key.
+    const auto key = Engine::renderKey(Snapshot::of(tracker), at5);
+    c.setKey(1, Vec2{11, 10});
+    tracker.setCurve("track", c);
+    CHECK(Engine::renderKey(Snapshot::of(tracker), at5) != key);
+    CHECK(near(renderChecked(tracker, at5).pixel(10, 10)[0], coord(8, 12, 0)));
+
+    tracker.setParam("mode", std::string("sideways"));
+    CHECK_THROWS(e.info(tracker, at5), "mode must be none, stabilize or match-move");
+}
+
 int main() {
     try {
         testCrop();
@@ -618,6 +797,9 @@ int main() {
         testFrameHold();
         testFrameBlend();
         testTimeNodesChained();
+        testFindPattern();
+        testTrackFrames();
+        testTrackerMoves();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

@@ -199,11 +199,23 @@ screen plate.
   and Linear Rec.2020, when the OCIO config has them. The MCP server's
   `image_info` says what a Read's auto chose.
 
+### 3. Tracking
+- Done: **Tracker** node (one point, translation). `trackFrames()`
+  follows a pattern from the first frame by zero-mean normalized
+  cross-correlation of brightness, to a fraction of a pixel, and stops
+  where the match falls below `min_score`; the node keys `track` and can
+  stabilize its input or match-move it relative to a reference frame.
+  Python (`Node.track`) and the MCP server's `track` tool run it.
+- Next: in puke_gui, place and drag the track in the viewer (pattern and
+  search boxes drawn), and Track forward/backward buttons with progress
+  and cancel, the result one undo step.
+- Then, as needed: two or more points for rotation and scale; a pattern
+  that updates as it goes (for features that change), with drift.
+
 ### Later
 - Camera tracker: solve a moving camera from a plate (2D feature
   tracks, then a 3D camera solve), so elements comped over a plate can
-  follow its camera move. Nodes can read other frames now
-  (`Node::inputFrames`).
+  follow its camera move. Builds on the Tracker.
 - Sub-frame sampling for motion blur and retiming (curves already
   evaluate at any time).
 - Roto: per-point feather, motion blur, open strokes (paint).

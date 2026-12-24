@@ -312,6 +312,8 @@ public:
 
     // Adds anything besides parameters and inputs that this node's output
     // depends on to its cache key. Called once per render, before compute.
+    // The key covers parameters as they are at the frame rendering: a node
+    // that reads them at other frames (paramAt()) adds those values here.
     // Default: nothing.
     virtual void appendHash(Hasher& /*h*/, const RenderContext& /*ctx*/) const {}
 
