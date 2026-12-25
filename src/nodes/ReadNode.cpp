@@ -8,8 +8,11 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <list>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include <OpenImageIO/imageio.h>
@@ -28,16 +31,79 @@ int wholeFrame(double frame) { return static_cast<int>(std::floor(frame + 0.5));
 struct OpenedFile {
     std::unique_ptr<OIIO::ImageInput> in;
     OIIO::ImageSpec spec;
+    std::string path;
+    // The file's size and time when opened, so a changed file isn't reused.
+    bool stamped = false;
+    std::uintmax_t size = 0;
+    long long mtime = 0;
 };
 
-OpenedFile openFile(const std::string& nodeName, const std::string& path) {
-    auto in = OIIO::ImageInput::open(path);
-    if (!in) throw Error(nodeName + ": cannot open '" + path + "': " + OIIO::geterror());
-    OpenedFile f{std::move(in), {}};
-    f.spec = f.in->spec();
-    if (f.spec.deep) throw Error(nodeName + ": deep images are not supported yet: " + path);
-    if (f.spec.depth > 1) throw Error(nodeName + ": volume images are not supported: " + path);
-    return f;
+// Files stay open between reads: the engine reads a frame a band of rows
+// at a time, and opening an EXR again for each band about doubles the time
+// it takes to decode. Each read takes a file out (so threads never share
+// one) and puts it back when it's done; a file that changed on disk since
+// it was opened is opened again.
+class OpenFiles {
+public:
+    static OpenFiles& instance() {
+        static OpenFiles files;
+        return files;
+    }
+
+    OpenedFile take(const std::string& nodeName, const std::string& path) {
+        std::error_code sizeError, timeError;
+        const std::uintmax_t size = std::filesystem::file_size(path, sizeError);
+        const auto time = std::filesystem::last_write_time(path, timeError);
+        const bool stamped = !sizeError && !timeError;
+        const long long mtime = stamped ? time.time_since_epoch().count() : 0;
+        if (stamped) {
+            std::lock_guard lock(mutex_);
+            for (auto it = idle_.begin(); it != idle_.end(); ++it)
+                if (it->path == path && it->size == size && it->mtime == mtime) {
+                    OpenedFile f = std::move(*it);
+                    idle_.erase(it);
+                    return f;
+                }
+        }
+        OpenedFile f = open(nodeName, path);
+        f.stamped = stamped;
+        f.size = size;
+        f.mtime = mtime;
+        return f;
+    }
+
+    // Only files that read without errors come back, as a failed read can
+    // leave a reader in a bad state.
+    void giveBack(OpenedFile f) {
+        if (!f.stamped) return;  // couldn't be stat'ed: can't tell if it changes
+        std::lock_guard lock(mutex_);
+        idle_.push_front(std::move(f));
+        if (idle_.size() > kMaxIdle) idle_.pop_back();  // the longest unused
+    }
+
+private:
+    static OpenedFile open(const std::string& nodeName, const std::string& path) {
+        auto in = OIIO::ImageInput::open(path);
+        if (!in) throw Error(nodeName + ": cannot open '" + path + "': " + OIIO::geterror());
+        OpenedFile f{std::move(in), {}, path};
+        f.spec = f.in->spec();
+        if (f.spec.deep) throw Error(nodeName + ": deep images are not supported yet: " + path);
+        if (f.spec.depth > 1) throw Error(nodeName + ": volume images are not supported: " + path);
+        return f;
+    }
+
+    // Enough for every render thread to keep one or two files open.
+    const std::size_t kMaxIdle = std::max(8u, 2 * std::thread::hardware_concurrency());
+    std::mutex mutex_;
+    std::list<OpenedFile> idle_;  // most recently used first
+};
+
+// The spec of the file at `path` (opening it, or reusing an open one).
+OIIO::ImageSpec fileSpec(const std::string& nodeName, const std::string& path) {
+    OpenedFile f = OpenFiles::instance().take(nodeName, path);
+    OIIO::ImageSpec spec = f.spec;
+    OpenFiles::instance().giveBack(std::move(f));
+    return spec;
 }
 
 ImageInfo infoFromSpec(const OIIO::ImageSpec& s) {
@@ -67,7 +133,7 @@ std::optional<ReadNode::AutoColorSpace> ReadNode::autoColorSpace(const RenderCon
     if (param<std::string>("colorspace", "auto") != "auto") return std::nullopt;
     const std::string path = resolvePath(ctx);
     if (path.empty()) return std::nullopt;
-    return chooseAuto(openFile(name(), path).spec, ctx.floatColorSpace);
+    return chooseAuto(fileSpec(name(), path), ctx.floatColorSpace);
 }
 
 bool isImageFile(const std::string& path) {
@@ -103,11 +169,11 @@ ImageInfo ReadNode::fileInfo(const RenderContext& ctx) const {
         // Black frame outside the range: borrow the format from the first frame.
         RenderContext firstCtx = ctx;
         firstCtx.frame = param<int>("first");
-        auto info = infoFromSpec(openFile(name(), resolvePath(firstCtx)).spec);
+        auto info = infoFromSpec(fileSpec(name(), resolvePath(firstCtx)));
         info.dataWindow = {};
         return info;
     }
-    return infoFromSpec(openFile(name(), path).spec);
+    return infoFromSpec(fileSpec(name(), path));
 }
 
 void ReadNode::appendHash(Hasher& h, const RenderContext& ctx) const {
@@ -146,13 +212,16 @@ Image ReadNode::readRegion(const RenderContext& ctx, const Box& region) const {
     auto path = resolvePath(ctx);
     if (path.empty()) return Image(region, fileInfo(ctx).channels);  // all zeros
 
-    OpenedFile f = openFile(name(), path);
+    OpenedFile f = OpenFiles::instance().take(name(), path);
     const ImageInfo fi = infoFromSpec(f.spec);
     const int nch = f.spec.nchannels;
 
     Image out(region, fi.channels);
     const Box want = region.intersect(fi.dataWindow);
-    if (want.empty()) return out;
+    if (want.empty()) {
+        OpenFiles::instance().giveBack(std::move(f));
+        return out;
+    }
 
     // Files hold whole rows (or whole rows of tiles), so read the rows of
     // the file's data window that the region covers, then keep its columns.
@@ -185,10 +254,12 @@ Image ReadNode::readRegion(const RenderContext& ctx, const Box& region) const {
         }
     }
     if (!ok) throw Error(name() + ": failed reading '" + path + "': " + f.in->geterror());
+    const OIIO::ImageSpec spec = f.spec;
+    OpenFiles::instance().giveBack(std::move(f));
 
     // Into the working space.
     std::string colorspace = param<std::string>("colorspace", "auto");
-    if (colorspace == "auto") colorspace = chooseAuto(f.spec, ctx.floatColorSpace).colorspace;
+    if (colorspace == "auto") colorspace = chooseAuto(spec, ctx.floatColorSpace).colorspace;
     try {
         ColorConfig::current()->convert(out, colorspace, "scene_linear", want);
     } catch (const Error& e) {

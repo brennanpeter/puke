@@ -244,9 +244,10 @@ screen plate.
 
 Smaller items already marked in the code:
 
-- **Read**: opens the file again for every band of rows it reads (once
-  per 64 rows), and reads whole rows however narrow the region asked for.
-  An open-file cache would save the opens (`ReadNode.cpp`).
+- **Read**: reads whole rows however narrow the region asked for. Each
+  render thread opens a frame's file once (open files are kept and reused
+  between bands), so with as many threads as bands every band still
+  opens its file (`ReadNode.cpp`).
 - **Read**: deep images aren't supported yet (`ReadNode.cpp`).
 - **Write**: an offset data window can't be written to PNG or JPEG; should
   pad or crop to the display window (`WriteNode.cpp`).
