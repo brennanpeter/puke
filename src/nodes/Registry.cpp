@@ -44,6 +44,7 @@ const std::map<std::string, Factory>& registry() {
         {"Despill", make<DespillNode>()},
         {"FrameBlend", make<FrameBlendNode>()},
         {"TimeBlur", make<TimeBlurNode>()},
+        {"Retime", make<RetimeNode>()},
         {"FrameHold", make<FrameHoldNode>()},
         {"Grade", make<GradeNode>()},
         {"Keyer", make<KeyerNode>()},

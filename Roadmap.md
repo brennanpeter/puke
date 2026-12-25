@@ -138,6 +138,10 @@ Key decisions:
   its motion. A Read between frames gives the nearest one, so a plate
   holds still. In one render, frames where an input has the same cache key
   are rendered once (a plate's samples that fall on one file).
+- [x] **Retime**: a speed from the project's first frame (animated speeds
+  add up as they change, negative plays backwards) or a keyed frame to
+  show; between the input's frames, the nearest one or the two either
+  side blended by how close each is.
 - [x] **OFX 1.5 Draw suite**: overlays a plugin gives as OverlayInteractV2
   draw with the Draw suite (lines, shapes, text) onto a QPainter, so they
   show without OpenGL; puke prefers them to a plugin's OpenGL overlay.
@@ -225,10 +229,9 @@ screen plate.
 - Camera tracker: solve a moving camera from a plate (2D feature
   tracks, then a 3D camera solve), so elements comped over a plate can
   follow its camera move. Builds on the Tracker.
-- Retime: a speed or frame curve, showing the input between frames as
-  the nearest frame or a blend of the two either side (TimeBlur does the
-  sub-frame sampling already). Motion blur built into Transform and
-  Roto, rendering the input once rather than at every sample.
+- Motion blur built into Transform and Roto, rendering the input once
+  rather than at every sample. Optical-flow retiming (frames in between
+  that follow motion, rather than dissolving).
 - Roto: per-point feather, motion blur, open strokes (paint).
 - Deep compositing.
 - GPU backend behind the existing pixel-math interface.
