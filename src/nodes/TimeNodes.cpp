@@ -40,17 +40,16 @@ ImageInfo unitedInfo(const Node& node, const RenderContext& ctx, std::span<const
     return info;
 }
 
-// The input averaged over `frames`, equally weighted, with the current
-// frame's channels; a channel a frame lacks counts as zero there.
-Image averageFrames(const Node& node, const RenderContext& ctx, const Box& region,
-                    std::span<const Image* const> inputs, const std::vector<double>& frames) {
-    const ChannelList& channels = inputs[0]->channels();
+// The input over `frames`, weighted by `weights`, with `channels`; a
+// channel a frame lacks counts as zero there.
+Image weighFrames(const Node& node, const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs,
+                  const std::vector<double>& frames, const std::vector<float>& weights, const ChannelList& channels) {
     const int n = static_cast<int>(channels.size());
-    const float weight = 1.0f / static_cast<float>(frames.size());
     Image out(region, channels);
     std::vector<int> from(n);  // each output channel's index in the frame's image; -1 if it has none
-    for (double f : frames) {
-        const Image& src = imageAt(node, ctx, inputs, f);
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        const float weight = weights[i];
+        const Image& src = imageAt(node, ctx, inputs, frames[i]);
         for (int c = 0; c < n; ++c) from[c] = src.channelIndex(channels[c]);
         const Box overlap = region.intersect(src.region());  // zero outside: adds nothing
         const int sn = src.numChannels();
@@ -63,6 +62,14 @@ Image averageFrames(const Node& node, const RenderContext& ctx, const Box& regio
         }
     }
     return out;
+}
+
+// The input averaged over `frames`, equally weighted, with the current
+// frame's channels.
+Image averageFrames(const Node& node, const RenderContext& ctx, const Box& region,
+                    std::span<const Image* const> inputs, const std::vector<double>& frames) {
+    const std::vector<float> weights(frames.size(), 1.0f / static_cast<float>(frames.size()));
+    return weighFrames(node, ctx, region, inputs, frames, weights, inputs[0]->channels());
 }
 
 }  // namespace
@@ -179,6 +186,87 @@ ImageInfo TimeBlurNode::computeInfo(const RenderContext& ctx, std::span<const Im
 
 Image TimeBlurNode::compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const {
     return averageFrames(*this, ctx, region, inputs, inputFrames(ctx, 0));
+}
+
+// --- Retime
+
+std::vector<ParamSpec> RetimeNode::paramSpecs() const {
+    using namespace specs;
+    return {
+        choice("mode", {"speed", "frame"}, "speed", "Retime by a speed, or by keying the input's frame to show"),
+        make("speed", Kind::Double, 1.0,
+             "Input frames per frame, from the project's first frame: 0.5 is half speed, negative plays backwards", -4,
+             4),
+        make("frame", Kind::Double, 1.0, "Frame mode: the input's frame to show (key it to retime)", 0, 1000),
+        choice("filter", {"nearest", "blend"}, "blend",
+               "Between the input's frames: the nearest one, or the two either side blended"),
+    };
+}
+
+double RetimeNode::sourceTime(const RenderContext& ctx) const {
+    const auto mode = param<std::string>("mode", "speed");
+    double t;
+    if (mode == "frame") {
+        t = numberParam("frame", 1);
+    } else if (mode == "speed") {
+        // The input's time moves by the integral of speed from the first
+        // frame: a frame at a time, each at its middle speed (exact while
+        // the speed changes evenly), then what's left of a frame.
+        auto speed = [&](double at) {
+            const auto v = paramAt("speed", at);
+            if (!v) return 1.0;
+            if (const auto* d = std::get_if<double>(&*v)) return *d;
+            if (const auto* i = std::get_if<int>(&*v)) return static_cast<double>(*i);
+            throw Error(name() + ": parameter 'speed' has the wrong type");
+        };
+        const double first = ctx.firstFrame, to = ctx.frame;
+        if (std::abs(to - first) > 1e6) throw Error(name() + ": frame is too far from the project's first frame");
+        const double sign = to < first ? -1 : 1;
+        double moved = 0, at = first;
+        while (sign * (to - at) >= 1) {
+            moved += speed(at + sign * 0.5);
+            at += sign;
+        }
+        moved = sign * moved + (to - at) * speed((at + to) / 2);
+        t = first + moved;
+    } else {
+        throw Error(name() + ": mode must be speed or frame, not '" + mode + "'");
+    }
+    if (!std::isfinite(t) || std::abs(t) > 1e8) throw Error(name() + ": the input's frame is out of range");
+    // Adding up speeds leaves rounding: a time this close to a frame is it.
+    if (const double whole = std::round(t); std::abs(t - whole) < 1e-6) t = whole;
+    return t;
+}
+
+RetimeNode::Blend RetimeNode::blend(const RenderContext& ctx) const {
+    const double t = sourceTime(ctx);
+    const auto filter = param<std::string>("filter", "blend");
+    if (filter == "nearest") return {{std::floor(t + 0.5)}, {1.0f}};
+    if (filter != "blend") throw Error(name() + ": filter must be nearest or blend, not '" + filter + "'");
+    const double before = std::floor(t);
+    if (t == before) return {{t}, {1.0f}};
+    const float after = static_cast<float>(t - before);  // how close the next frame is
+    return {{before, before + 1}, {1 - after, after}};
+}
+
+std::vector<double> RetimeNode::inputFrames(const RenderContext& ctx, int) const { return blend(ctx).frames; }
+
+void RetimeNode::appendHash(Hasher& h, const RenderContext& ctx) const {
+    for (float w : blend(ctx).weights) h.add(static_cast<double>(w));
+}
+
+ImageInfo RetimeNode::computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const {
+    const std::vector<double> frames = blend(ctx).frames;
+    ImageInfo info = infoAt(*this, ctx, inputs, frames[0]);
+    for (double f : frames) info.dataWindow = info.dataWindow.unite(infoAt(*this, ctx, inputs, f).dataWindow);
+    return info;
+}
+
+Image RetimeNode::compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const {
+    const Blend b = blend(ctx);
+    const Image& first = imageAt(*this, ctx, inputs, b.frames[0]);
+    if (b.frames.size() == 1) return cropped(first, region);
+    return weighFrames(*this, ctx, region, inputs, b.frames, b.weights, first.channels());
 }
 
 }  // namespace puke

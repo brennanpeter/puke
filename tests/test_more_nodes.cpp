@@ -11,6 +11,7 @@
 #include "puke/graph/Graph.h"
 #include "puke/nodes/BlurNode.h"
 #include "puke/nodes/Registry.h"
+#include "puke/nodes/TimeNodes.h"
 #include "puke/nodes/TrackerNode.h"
 #include "puke/engine/Snapshot.h"
 
@@ -592,6 +593,111 @@ static void testFrameBlend() {
 
 namespace {
 
+// Every pixel is the frame up to frame 3, then 3 from there on.
+class HeldClip : public Node {
+public:
+    using Node::Node;
+    const char* typeName() const override { return "HeldClip"; }
+    bool dependsOnFrame() const override { return false; }
+    void appendHash(Hasher& h, const RenderContext& ctx) const override { h.add(std::min(ctx.frame, 3.0)); }
+    ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const>) const override {
+        return {Box{0, 0, 4, 4}, Box{0, 0, 20, 4}, ChannelList{"R"}};
+    }
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const>) const override {
+        Image out(region, {"R"});
+        for (int y = region.y0; y < region.y1; ++y)
+            for (int x = region.x0; x < region.x1; ++x) out.pixel(x, y)[0] = static_cast<float>(std::min(ctx.frame, 3.0));
+        return out;
+    }
+};
+
+}  // namespace
+
+static void testRetime() {
+    Graph g;
+    auto& src = g.create<FrameSource>("Src");
+    auto& retime = static_cast<RetimeNode&>(add(g, "Retime", "Retime1"));
+    g.connect(src, retime, 0);
+    Engine e;
+    auto at = [](double frame, double first) {
+        RenderContext ctx = frameCtx(frame);
+        ctx.firstFrame = first;
+        return ctx;
+    };
+
+    // Default: speed 1 from the first frame, so the input as it is.
+    CHECK(retime.sourceTime(at(5, 1)) == 5);
+    CHECK((e.info(retime, at(5, 1)).dataWindow == Box{0, 0, 5, 4}));
+    CHECK(near(renderChecked(retime, at(5, 1)).at(2, 1, 0), 5.0f));
+
+    // Half speed: frame 5 is the input's frame 3; frame 6 is halfway to 4,
+    // so frames 3 and 4 blended evenly, over both data windows (frame 3's
+    // channels). Where only frame 4 has pixels, half of it.
+    retime.setParam("speed", 0.5);
+    CHECK(near(renderChecked(retime, at(5, 1)).at(0, 0, 3), 3.3f));
+    CHECK((e.info(retime, at(6, 1)).dataWindow == Box{0, 0, 4, 4}));
+    Image img = renderChecked(retime, at(6, 1));
+    CHECK(img.numChannels() == 4 && near(img.at(0, 0, 0), 3.5f) && near(img.at(3, 0, 0), 2.0f));
+    // Nearest: frame 4 (halfway rounds up).
+    retime.setParam("filter", std::string("nearest"));
+    img = renderChecked(retime, at(6, 1));
+    CHECK((img.region() == Box{0, 0, 4, 4}) && near(img.at(3, 0, 0), 4.0f));
+    retime.setParam("filter", std::string("blend"));
+
+    // From another first frame; double speed reaches frame 7 (no alpha).
+    retime.setParam("speed", 2.0);
+    CHECK(retime.sourceTime(at(5, 3)) == 7);
+    CHECK(e.info(retime, at(5, 3)).channels.size() == 3);
+    // Backwards, and before the first frame.
+    retime.setParam("speed", -1.0);
+    CHECK(retime.sourceTime(at(12, 10)) == 8 && retime.sourceTime(at(8, 10)) == 12);
+    // Speeds that add up to a whole frame give that frame alone.
+    retime.setParam("speed", 0.1);
+    CHECK(retime.sourceTime(at(11, 1)) == 2);
+    CHECK((e.info(retime, at(11, 1)).dataWindow == Box{0, 0, 2, 4}));
+
+    // An animated speed adds up as it changes: rising evenly from 0 at
+    // frame 1 to 2 at frame 5, it covers 1 frame by frame 3 and 4 by frame 5.
+    Curve speed;
+    speed.setKey(1, 0.0, Curve::Interp::Linear);
+    speed.setKey(5, 2.0, Curve::Interp::Linear);
+    retime.setCurve("speed", speed);
+    CHECK(near(static_cast<float>(retime.sourceTime(at(3, 1))), 2.0f));
+    CHECK(near(static_cast<float>(retime.sourceTime(at(5, 1))), 5.0f));
+    CHECK(near(static_cast<float>(retime.sourceTime(at(2, 1))), 1.25f));
+    CHECK(near(renderChecked(retime, at(5, 1)).at(0, 0, 0), 5.0f));
+    retime.setCurve("speed", {});
+
+    // Frame mode: the frame to show, here a quarter past frame 2.
+    retime.setParam("mode", std::string("frame"));
+    retime.setParam("frame", 2.25);
+    img = renderChecked(retime, at(9, 1));
+    CHECK(near(img.at(0, 0, 0), 2.25f) && near(img.at(2, 0, 0), 0.75f));
+
+    // Two frames that blend the same input frames by different amounts
+    // aren't mistaken for each other in the cache, even when everything
+    // else about them is the same (a clip that holds still from frame 3:
+    // frames 3 and 4 differ only in how they weigh frames 1 and 2).
+    retime.setParam("mode", std::string("speed"));
+    retime.setParam("speed", 0.25);
+    auto& held = g.create<HeldClip>("Held");
+    g.connect(held, retime, 0);
+    Engine cached({.cacheBytes = 1 << 20});
+    CHECK(near(cached.render(retime, at(3, 1), {0, 0, 1, 1}).at(0, 0, 0), 1.5f));
+    CHECK(near(cached.render(retime, at(4, 1), {0, 0, 1, 1}).at(0, 0, 0), 1.75f));
+    CHECK(near(cached.render(retime, at(3, 1), {0, 0, 1, 1}).at(0, 0, 0), 1.5f) &&
+          cached.lastStats().tilesFromCache == 1);
+    g.connect(src, retime, 0);
+
+    retime.setParam("mode", std::string("fast"));
+    CHECK_THROWS(e.info(retime, at(2, 1)), "Retime1: mode must be speed or frame, not 'fast'");
+    retime.setParam("mode", std::string("speed"));
+    retime.setParam("filter", std::string("optical"));
+    CHECK_THROWS(e.info(retime, at(2, 1)), "Retime1: filter must be nearest or blend, not 'optical'");
+}
+
+namespace {
+
 // One bright pixel at (10, 2), on every frame.
 class Dot : public Node {
 public:
@@ -909,6 +1015,7 @@ int main() {
         testFrameHold();
         testFrameBlend();
         testTimeBlur();
+        testRetime();
         testTimeNodesChained();
         testFindPattern();
         testTrackFrames();
