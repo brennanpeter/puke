@@ -277,7 +277,8 @@ static void testBlurMatchesReference() {
 
     for (const char* filter : {"gaussian", "box"}) {
         blur.setParam("filter", std::string(filter));
-        for (const Vec2 size : {Vec2{0, 0}, Vec2{3, 0}, Vec2{0, 7.5}, Vec2{9, 2}, Vec2{2, 9}, Vec2{6, 6}, Vec2{41, 60}}) {
+        for (const Vec2 size : {Vec2{0, 0}, Vec2{3, 0}, Vec2{0, 7.5}, Vec2{9, 2}, Vec2{2, 9}, Vec2{6, 6}, Vec2{41, 60},
+                                Vec2{29.5, 3}, Vec2{1.5, 137.3}}) {
             blur.setParam("size", size);
             const Image got = renderChecked(blur);
             const Image want = reference(got.region(), blur.kernel(size[0]), blur.kernel(size[1]));
