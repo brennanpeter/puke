@@ -51,6 +51,8 @@ except ImportError:  # in the source tree, next to a build
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "build" / "python"))
     import puke
 
+import puke_recipes  # next to this file
+
 try:  # MCP Python SDK 2.x
     from mcp.server.mcpserver import Image, MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
@@ -71,6 +73,11 @@ graph of nodes: images flow from a node's inputs to its output.
 - Coordinates are pixels with y pointing down; frames are numbers (often
   1001 onwards). The project's format is its frame size.
 - Colors are [r, g, b, a]; vec2 values are [x, y].
+- For a known effect (a green screen key, a glow, a retime...), check the
+  recipe book first: list_recipes, then read_recipe gives a tested way to
+  build it, why each node is there, common mistakes, and numbers to check
+  your result against. Adapt it to the shot; explain it to a learning
+  artist as you go.
 - Look at your work: view renders a node as you'd see it in puke's viewer.
   image_info and pixel_stats give exact numbers.
 - Every edit can be undone with undo. Save with save_project.
@@ -532,6 +539,29 @@ def build_server(session: Session) -> MCPServer:
         }
 
     # ------------------------------------------------------------ the project
+
+    @mcp.tool()
+    def list_recipes() -> list[dict[str, Any]]:
+        """The recipe book: tested ways to make effects (keys, glows, retimes...), with their titles,
+        what they do and the nodes they use. read_recipe gives one in full."""
+        return [{"name": r.name, "title": r.title, "summary": r.summary, "nodes": r.nodes}
+                for r in puke_recipes.load_all()]
+
+    @mcp.tool()
+    def read_recipe(name: str, include_example: bool = False) -> str:
+        """A recipe in full (Markdown): what the effect is, its node graph and why each node is there,
+        step by step, common mistakes, and numbers to check with pixel_stats. include_example adds its
+        example comp (.puke JSON) with every parameter value; the artist can open that file in
+        puke_gui (its path is given)."""
+        recipe = next((r for r in puke_recipes.load_all() if r.name == name), None)
+        if recipe is None:
+            raise ValueError(f"no recipe {name!r}: list_recipes gives their names")
+        text = recipe.text + f"\n\nExample comp: {recipe.example}\n"
+        if not recipe.footage.present():
+            text += f"(its footage isn't downloaded: python3 {puke_recipes.RECIPES_DIR / 'get_footage.py'} {name})\n"
+        if include_example:
+            text += "\n```json\n" + recipe.example.read_text(encoding="utf-8") + "\n```\n"
+        return text
 
     @mcp.tool()
     def get_graph() -> dict[str, Any]:

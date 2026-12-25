@@ -114,7 +114,7 @@ async def main():
         expected = {"list_node_types", "describe_node_type", "color_spaces", "get_graph", "set_project", "create_node",
                     "set_params", "reset_params", "set_keys", "track", "connect", "disconnect", "rename_node", "delete_node",
                     "undo", "image_info", "view", "pixel_stats", "list_files", "new_project", "load_project",
-                    "save_project", "render_writes"}
+                    "save_project", "render_writes", "list_recipes", "read_recipe"}
         check(expected <= tools, f"tools: missing {expected - tools}")
 
         # Learning what there is.
@@ -128,6 +128,18 @@ async def main():
         r = await call("describe_node_type", type="NoSuchNode")
         check(field(r, "is_error") and "NoSuchNode" in text(r), "an unknown type is an error")
         check("ACEScg" in data(await call("color_spaces"))["working_space"], "working space")
+
+        # The recipe book.
+        recipes = data(await call("list_recipes"))
+        key = next((r for r in recipes if r["name"] == "green-screen-key"), None)
+        check(key and "Keyer" in key["nodes"] and key["summary"], f"recipes listed: {recipes}")
+        recipe = text(await call("read_recipe", name="green-screen-key"))
+        check("## Common mistakes" in recipe and "example.puke" in recipe and '"nodes"' not in recipe,
+              "a recipe read in full, without its example")
+        recipe = text(await call("read_recipe", name="green-screen-key", include_example=True))
+        check('"type": "Keyer"' in recipe, "a recipe read with its example comp")
+        r = await call("read_recipe", name="no-such-recipe")
+        check(field(r, "is_error") and "list_recipes" in text(r), "an unknown recipe is an error")
 
         # Finding the plates, and building a comp.
         listing = data(await call("list_files", folder="plates"))

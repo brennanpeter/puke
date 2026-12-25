@@ -11,3 +11,6 @@ golden_failures/
 *.swp
 .DS_Store
 __pycache__/
+
+# Recipes' footage (recipes/get_footage.py downloads it)
+recipes/footage/
