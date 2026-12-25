@@ -16,13 +16,15 @@ checks.
 | [Glow](glow/recipe.md) | Bright lights blooming into the air around them |
 | [Sign replacement with a tracked patch](sign-replacement/recipe.md) | A new sign stuck to a wall in a moving shot, with the plate's light, focus and motion blur |
 | [Motion blur on an animated element](motion-blur/recipe.md) | An element animated in the comp, smeared along its path like everything the camera filmed |
+| [Retime and speed ramp](retime/recipe.md) | Slow motion, fast motion and ramps between them, blending or holding frames |
 
 ## The footage
 
 The examples use shots from [Tears of Steel](https://mango.blender.org),
 (CC) Blender Foundation | mango.blender.org, under the Creative Commons
 Attribution 3.0 license. They aren't in the repository (about 7 MB a
-frame); download the frames the recipes use, into `recipes/footage/`:
+frame, about 900 MB for all the recipes so far); download the frames
+the recipes use, into `recipes/footage/`:
 
 ```sh
 python3 recipes/get_footage.py                     # all of them

@@ -1,0 +1,113 @@
+---
+title: Retime and speed ramp
+summary: Slow a shot down or speed it up, at a constant speed or ramping smoothly from normal speed into slow motion, and choose between blending frames and holding them.
+nodes: Retime
+footage: 01_1a 300-335
+---
+
+# Retime and speed ramp
+
+## What it is
+
+A retime changes which moment of the plate each frame of the comp
+shows. At half speed, every comp frame moves the plate on by half a
+frame; a speed ramp changes the speed during the shot, here from normal
+speed into slow motion as the boat crosses the frame.
+
+The plate only has whole frames, so slow motion needs pictures between
+them. Retime makes them one of two ways (`filter`):
+
+- **nearest**: shows the closest whole frame. Each picture is crisp, but
+  frames repeat, so movement stutters.
+- **blend**: mixes the two frames either side, by how close each is.
+  Movement looks smoother, but fast-moving things show twice, faintly
+  (ghosting).
+
+Neither invents new movement; that needs optical flow (on puke's
+roadmap). For slow motion that stays crisp, shoot at a high frame rate.
+
+## The graph
+
+```
+Plate ─┬─► SpeedRamp   (frame mode, keyed: the ramp)
+       └─► HalfSpeed   (speed mode, 0.5: for comparison)
+```
+
+- **Plate** (Read): frames 300 to 335 of the shot.
+- **SpeedRamp** (Retime, `mode` frame): `frame` is the plate's frame to
+  show on each comp frame, keyed: 300 on frame 300 and 312 on frame 312
+  (normal speed, linear), then 324 on frame 347, smooth. The curve's
+  slope is the speed: 1 at first, easing down to almost 0 by the end,
+  using only 12 frames of plate for the last 35 frames of comp.
+- **HalfSpeed** (Retime, `mode` speed, `speed` 0.5): the simple case. It
+  counts from the project's first frame (300): comp frame 302 shows
+  plate frame 301, comp frame 301 shows 300.5 (a blend).
+
+## Step by step
+
+1. **Decide the timing** first: which plate frames the moment needs,
+   and how long it should last in the comp. Slow motion uses up plate
+   slowly, but a ramp to slow motion needs enough plate for the
+   normal-speed part too.
+2. **Constant speed**: Retime with `mode` speed and `speed` (0.5 for
+   half speed, 2 for double, negative to play backwards). Speeds count
+   from the project's first frame, so set the project's frame range to
+   start where the retime should.
+3. **A ramp**: `mode` frame, then key `frame` on the comp frames where
+   the speed changes. Keys at normal speed show the same frame number
+   (frame 312 shows 312); later keys show less plate per comp frame.
+   Linear keys give a constant speed between them; smooth keys ease
+   from one speed to the next. Check the curve in the curve editor: its
+   slope is the speed, and it must never go backwards unless you want
+   the shot to.
+4. **Choose the filter**: play it with `blend`, then `nearest`. Blend
+   suits soft, continuous movement (water, smoke, slow pans); nearest
+   suits sharp, fast action, where a double image looks worse than a
+   stutter. You can also key a ramp to land on whole frames where the
+   action matters.
+5. **Make the comp's frame range** match the new length (here 300 to
+   347: 48 frames from 36 frames of plate).
+
+## Common mistakes
+
+- **Running out of plate.** Past the Read's last frame, Read holds that
+  frame (`outside`), so the shot freezes. Check the last comp frame's
+  `frame` value is inside the plate.
+- **A speed that starts in the wrong place**: speed mode counts from
+  the project's first frame, not the plate's. If they differ, the
+  retime is offset.
+- **A ramp that goes backwards**: smooth keys can overshoot between
+  keys that are close in value. Look at the curve; use linear keys
+  where it must not.
+- **Expecting crisp slow motion from a blend.** Blends ghost on fast
+  movement, and slowed footage keeps its original motion blur, which
+  looks too long at slow speed. Pick footage that suits it, or nearest.
+- **Retiming after other work**: put the Retime early, right after the
+  Read, so everything downstream (keys, tracks, rotos) is made on the
+  retimed shot. A track made before the retime won't line up after it.
+
+## Checking it
+
+Numbers to measure with `pixel_stats` (regions are `x0 y0 x1 y1` in
+pixels). puke's tests check the example comp against them.
+
+| Node | Frame | Region | Channel | Stat | Expect | Why |
+| --- | --- | --- | --- | --- | --- | --- |
+| SpeedRamp | 306 | 200 300 800 700 | R | max | 0.590 to 0.592 | At normal speed, frame 306 is the plate's frame 306 (its max is 0.5911) |
+| SpeedRamp | 347 | 200 300 800 700 | R | max | 3.810 to 3.812 | The last frame is the plate's frame 324 (its max is 3.8111) |
+| HalfSpeed | 302 | 200 300 800 700 | R | max | 0.983 to 0.984 | At half speed, frame 302 is the plate's whole frame 301 |
+| HalfSpeed | 301 | 200 300 800 700 | R | mean | 0.1490 to 0.1499 | Frame 301 is halfway between plate frames 300 and 301: their means are 0.1516 and 0.1473 |
+| HalfSpeed | 301 | 200 300 800 700 | R | max | ≤ 0.6 | Blending lowers the brightest points (0.80 and 0.98 in the two frames), where they don't line up: that's the ghosting |
+
+By eye: play SpeedRamp at full speed. The boat should glide into slow
+motion without a jolt where the speed starts to change.
+
+## Going further
+
+- **Freeze frames**: two keys with the same `frame` value hold that
+  frame (or use FrameHold for a whole shot).
+- **Reverse**: `speed` -1, or `frame` keys going down.
+- **Smoother slow motion**: FrameBlend after a nearest retime softens
+  the stutter, at the cost of more blur.
+- **Retiming that follows motion** (no ghosting) needs optical flow,
+  on puke's roadmap.

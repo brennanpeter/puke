@@ -1,0 +1,74 @@
+{
+  "format": "puke",
+  "version": 1,
+  "settings": {
+    "first_frame": 300,
+    "last_frame": 347,
+    "fps": 24.0,
+    "format": {
+      "width": 1920,
+      "height": 1012
+    }
+  },
+  "nodes": [
+    {
+      "name": "Plate",
+      "type": "Read",
+      "inputs": [],
+      "params": {
+        "file": "../footage/01_1a/01_1a_#####.exr",
+        "first": 300,
+        "last": 335
+      },
+      "position": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "SpeedRamp",
+      "type": "Retime",
+      "inputs": [
+        "Plate"
+      ],
+      "params": {
+        "mode": "frame",
+        "frame": {
+          "curve": [
+            [
+              300,
+              300.0,
+              "linear"
+            ],
+            [
+              312,
+              312.0
+            ],
+            [
+              347,
+              324.0
+            ]
+          ]
+        }
+      },
+      "position": [
+        0.0,
+        120.0
+      ]
+    },
+    {
+      "name": "HalfSpeed",
+      "type": "Retime",
+      "inputs": [
+        "Plate"
+      ],
+      "params": {
+        "speed": 0.5
+      },
+      "position": [
+        250.0,
+        120.0
+      ]
+    }
+  ]
+}
