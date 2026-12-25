@@ -65,10 +65,13 @@ Keep the code building on all of these:
 
 ## Tests
 
-`ctest` runs 17 suites: C++ ones (`tests/test_*.cpp`, using `CHECK` from
+`ctest` runs 18 suites: C++ ones (`tests/test_*.cpp`, using `CHECK` from
 `tests/TestUtil.h`), golden images, the CLI, Python, the MCP server
-through a real MCP client (`test_mcp.py`), and the MCP server live in a
-real offscreen puke_gui (`test_mcp_gui.py`).
+through a real MCP client (`test_mcp.py`), the MCP server live in a
+real offscreen puke_gui (`test_mcp_gui.py`), and the recipe book
+(`test_recipes.py`: each example comp measured against its recipe's
+checks; skipped per recipe without its footage, from
+`recipes/get_footage.py`).
 
 - GUI tests run with `QT_QPA_PLATFORM=offscreen`; `overlay_gl` needs
   OpenGL, so it runs under `xvfb-run`.
@@ -90,6 +93,7 @@ real offscreen puke_gui (`test_mcp_gui.py`).
 | `tools/puke_render.cpp` | the command line |
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server: tools on top of a backend (its own project, or puke_gui's) |
+| `recipes/` | the recipe book (format in `recipes/README.md`, read by `python/puke_recipes.py`) |
 | `tests/` | tests, golden images, OFX test plugins |
 | `third_party/openfx/` | OpenFX headers (their own license) |
 

@@ -52,7 +52,10 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   - Rendering of Write nodes.
 - **AI assistants**: an MCP server, so an assistant like Claude can build,
   look at and render comps with you, on its own or live in the GUI.
-- **Tests**: unit, golden-image, CLI, Python, MCP and GUI tests, run with
+- **Recipe book** ([recipes/](recipes/README.md)): how to make effects,
+  step by step with the reasons, common mistakes and numbers to check,
+  each with an example comp. Assistants read the same recipes.
+- **Tests**: unit, golden-image, CLI, Python, MCP, recipe and GUI tests, run with
   `ctest`.
 
 ## Building
@@ -186,7 +189,9 @@ The assistant can see what node types there are and what their
 parameters do. It can create and connect nodes, set values and keys,
 look at rendered previews (as puke's viewer shows them) and exact pixel
 statistics, undo, save `.puke` projects you open in the GUI, and render
-Write nodes.
+Write nodes. It reads puke's [recipe book](recipes/README.md), so it
+builds effects the tested way and checks the result against the
+recipe's numbers.
 
 It needs the MCP Python SDK (`pip install mcp`; versions 1.x and 2.x both
 work). Then, for Claude Code:
@@ -232,6 +237,7 @@ puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
 | `tools/puke_render.cpp` | the command-line renderer |
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server for AI assistants |
+| `recipes/` | the recipe book and its example comps (`python/puke_recipes.py` reads it) |
 | `tests/` | tests, golden images and OFX test plugins |
 | `third_party/openfx/` | the OpenFX headers |
 

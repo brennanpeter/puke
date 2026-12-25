@@ -234,9 +234,15 @@ In planned order. Items further down are less settled.
 - Each recipe comes with a working example comp on open footage (Tears
   of Steel, CC-BY), which CI loads, renders and checks, so a recipe
   can't quietly break when a node changes.
-- First recipes, with today's nodes: green screen key and despill, glow,
-  a patch match-moved with the Tracker, motion blur on an animated
-  element, a retime. What they lack sets the order below.
+- Started: the format (`recipes/README.md`), `list_recipes` and
+  `read_recipe` in the MCP server, the `recipes` test, footage
+  downloaded per recipe (`recipes/get_footage.py`), and the first
+  recipe, green screen key and despill.
+- Next recipes, with today's nodes: glow, a patch match-moved with the
+  Tracker, motion blur on an animated element, a retime. What they lack
+  sets the order below.
+- Recipes in puke_gui itself (a Help menu that shows them), rather than
+  only on GitHub.
 
 ### 2. Packaging
 - Install rules, and a pip-installable Python module, then downloadable

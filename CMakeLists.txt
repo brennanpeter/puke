@@ -226,6 +226,12 @@ if(PUKE_PYTHON)
         if(TARGET puke_test_ofx_plugins)
             add_dependencies(puke_python puke_test_ofx_plugins)
         endif()
+        # The recipe book: recipes read, and example comps measure as they say (with the footage).
+        add_test(NAME recipes
+                 COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_recipes.py
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+        set_tests_properties(recipes PROPERTIES
+            ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}/python;OCIO=" TIMEOUT 300)
         message(STATUS "Python module: building for ${Python_EXECUTABLE}")
     else()
         message(STATUS "Python module: skipped (needs pybind11 and Python development headers)")
