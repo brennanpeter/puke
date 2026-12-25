@@ -1035,6 +1035,11 @@ static void testAddGrain() {
     CHECK(m.channels[0].size < 0.3 && std::fabs(m.channels[1].size - 2) < 0.2);
     CHECK(std::fabs(m.channels[1].noise - 0.04) < 0.003 && std::fabs(m.channels[1].mean - 0.72) < 0.002);
 
+    // At a proxy scale the grain is scaled down with the picture.
+    RenderContext proxy = ctx;
+    proxy.scale = 0.5;
+    CHECK(std::fabs(measureGrain(Engine().render(grain, proxy, box), box).channels[1].size - 1) < 0.15);
+
     // Response 0: the same grain at any brightness.
     grain.setParam("response", 0.0);
     CHECK(std::fabs(meanAndDeviation(renderChecked(grain, ctx), 1).second - 0.02) < 0.002);
