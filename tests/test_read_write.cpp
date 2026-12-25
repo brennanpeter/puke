@@ -477,6 +477,31 @@ static void testCacheSeesFileChanges() {
     CHECK(e.lastStats().tilesComputed == 0);
 }
 
+static void testOpenFilesSeeChanges() {
+    // Read keeps files open between reads, but a file replaced on disk (as
+    // Write does, renaming over it) is read afresh, with no tile cache.
+    const std::string path = tmp("replaced.exr");
+    test::ExrOptions o;
+    o.compression = "none";
+    test::writeImage(path, o, [](int, int, int) { return 1.0f; });
+    Graph g;
+    auto& read = g.create<ReadNode>("Read1");
+    read.setParam("file", path);
+    const Box px{0, 0, 1, 1};
+    CHECK(g_engine.render(read, {}, px).pixel(0, 0)[0] == 1.0f);
+    CHECK(g_engine.render(read, {}, px).pixel(0, 0)[0] == 1.0f);  // the open file again
+
+    const std::string fresh = tmp("replaced.new.exr");
+    test::writeImage(fresh, o, [](int, int, int) { return 2.0f; });
+    fs::last_write_time(fresh, fs::last_write_time(path) + std::chrono::seconds(2));
+    fs::rename(fresh, path);
+    CHECK(g_engine.render(read, {}, px).pixel(0, 0)[0] == 2.0f);
+
+    // A file that's gone is an error, not its old pixels.
+    fs::remove(path);
+    CHECK_THROWS(g_engine.render(read, {}, px), "Read1: cannot open");
+}
+
 // ---------------------------------------------------------------- color
 
 // Opaque colors inside the sRGB gamut, in the working space (ACEScg): made
@@ -759,6 +784,7 @@ int main() {
         testWriteErrors();
         testWriteIsPassThrough();
         testCacheSeesFileChanges();
+        testOpenFilesSeeChanges();
         testColorSpaces();
         testAutoColorSpace();
         testWriteChromaticities();
