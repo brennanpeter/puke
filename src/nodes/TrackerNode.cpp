@@ -170,11 +170,18 @@ TrackPlan planTrack(const TrackerNode& tracker, int first, int last) {
     plan.name = tracker.name();
     plan.first = first;
     plan.last = last;
-    const auto trackAt = value("track");
-    plan.start = trackAt ? asVec2(*trackAt, tracker.name() + ": track") : Vec2{0, 0};
+    for (int i = 0, n = tracker.points(first); i < n; ++i) {
+        const auto at = value(TrackerNode::trackParam(i));
+        plan.starts.push_back(at ? asVec2(*at, tracker.name() + ": " + TrackerNode::trackParam(i)) : Vec2{0, 0});
+    }
     plan.patternSize = static_cast<int>(std::lround(number("pattern_size", 25)));
     plan.searchSize = static_cast<int>(std::lround(number("search_size", 75)));
     plan.minScore = number("min_score", 0.8);
+    const auto pattern = value("pattern");
+    const std::string* p = pattern ? std::get_if<std::string>(&*pattern) : nullptr;
+    if (p && *p != "first frame" && *p != "every frame")
+        throw Error(tracker.name() + ": pattern must be first frame or every frame, not '" + *p + "'");
+    plan.everyFrame = p && *p == "every frame";
     if (plan.patternSize < 3) throw Error(tracker.name() + ": pattern_size must be at least 3");
     if (plan.searchSize <= plan.patternSize + 1)
         throw Error(tracker.name() + ": search_size must be bigger than pattern_size");
@@ -185,9 +192,9 @@ TrackPlan planTrack(const TrackerNode& tracker, int first, int last) {
 TrackResult runTrack(const TrackPlan& plan, const ProjectSettings& project, const std::atomic<bool>* cancel,
                      const std::function<void(const TrackKey&)>& progress) {
     const int first = plan.first, last = plan.last;
-    const Vec2 start = plan.start;
+    const std::size_t n = plan.starts.size();
     TrackResult result;
-    result.keys.push_back({double(first), start, 1});
+    result.keys.push_back({double(first), plan.starts, 1});
     if (progress) progress(result.keys.back());
 
     const Snapshot& snap = *plan.input;
@@ -197,33 +204,50 @@ TrackResult runTrack(const TrackPlan& plan, const ProjectSettings& project, cons
         return Box{static_cast<int>(std::floor(p[0])) - radius - 1, static_cast<int>(std::floor(p[1])) - radius - 1,
                    static_cast<int>(std::floor(p[0])) + radius + 2, static_cast<int>(std::floor(p[1])) + radius + 2};
     };
-    const Image patternImage = engine.render(snap, project.context(first), around(start, plan.patternSize / 2 + 1));
+    // Each point's pattern: its image, and where in it the feature is.
+    std::vector<Image> patterns;
+    std::vector<Vec2> from = plan.starts;
+    for (const Vec2& s : plan.starts)
+        patterns.push_back(engine.render(snap, project.context(first), around(s, plan.patternSize / 2 + 1)));
 
     const int step = last >= first ? 1 : -1;
-    Vec2 position = start, velocity{0, 0};
+    std::vector<Vec2> positions = plan.starts, velocities(n, Vec2{0, 0});
     for (int f = first + step; f != last + step; f += step) {
         if (cancel && cancel->load(std::memory_order_relaxed)) {
             result.stopped = "cancelled";
             break;
         }
-        const Vec2 guess{position[0] + velocity[0], position[1] + velocity[1]};
-        const Image image = engine.render(snap, project.context(f), around(guess, plan.searchSize / 2 + 1));
-        std::string why;
-        const auto match = findPattern(patternImage, start, image, guess, plan.patternSize, plan.searchSize, &why);
-        if (!match) {
-            result.stopped = "frame " + std::to_string(f) + ": " + why;
-            break;
+        TrackKey key{double(f), {}, 1};
+        for (std::size_t i = 0; i < n && result.stopped.empty(); ++i) {
+            const std::string which = n > 1 ? "point " + std::to_string(i + 1) + ", " : "";
+            const Vec2 guess{positions[i][0] + velocities[i][0], positions[i][1] + velocities[i][1]};
+            const Image image = engine.render(snap, project.context(f), around(guess, plan.searchSize / 2 + 1));
+            std::string why;
+            const auto match = findPattern(patterns[i], from[i], image, guess, plan.patternSize, plan.searchSize, &why);
+            if (!match) {
+                result.stopped = "frame " + std::to_string(f) + ": " + which + why;
+                break;
+            }
+            if (match->score < plan.minScore) {
+                char score[32];
+                std::snprintf(score, sizeof score, "%.2f", match->score);
+                result.stopped = "frame " + std::to_string(f) + ": " + which + "the best match scored " + score +
+                                 ", below min_score (the feature may be hidden, blurred or changed too much)";
+                break;
+            }
+            key.positions.push_back(match->position);
+            key.score = std::min(key.score, match->score);
+            if (plan.everyFrame) {  // look for this frame's pattern on the next
+                patterns[i] = engine.render(snap, project.context(f), around(match->position, plan.patternSize / 2 + 1));
+                from[i] = match->position;
+            }
         }
-        if (match->score < plan.minScore) {
-            char score[32];
-            std::snprintf(score, sizeof score, "%.2f", match->score);
-            result.stopped = "frame " + std::to_string(f) + ": the best match scored " + score +
-                             ", below min_score (the feature may be hidden, blurred or changed too much)";
-            break;
+        if (!result.stopped.empty()) break;
+        for (std::size_t i = 0; i < n; ++i) {
+            velocities[i] = {key.positions[i][0] - positions[i][0], key.positions[i][1] - positions[i][1]};
+            positions[i] = key.positions[i];
         }
-        velocity = {match->position[0] - position[0], match->position[1] - position[1]};
-        position = match->position;
-        result.keys.push_back({double(f), position, match->score});
+        result.keys.push_back(std::move(key));
         if (progress) progress(result.keys.back());
     }
     return result;
@@ -234,59 +258,149 @@ TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& proje
     return runTrack(planTrack(tracker, first, last), project, cancel, progress);
 }
 
+std::vector<std::pair<std::string, Curve>> trackedCurves(const TrackerNode& tracker, const TrackResult& result) {
+    std::vector<std::pair<std::string, Curve>> out;
+    const std::size_t n = result.keys.empty() ? 0 : result.keys[0].positions.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::string key = TrackerNode::trackParam(int(i));
+        Curve c = tracker.curve(key) ? *tracker.curve(key) : Curve{};
+        for (const TrackKey& k : result.keys) c.setKey(k.frame, k.positions[i], Curve::Interp::Linear);
+        out.emplace_back(key, std::move(c));
+    }
+    return out;
+}
+
+CornerPinKeys cornerPinFromTracker(const TrackerNode& tracker) {
+    const double ref = std::round(tracker.numberParam("reference_frame", 1));
+    if (tracker.points(ref) != 4)
+        throw Error(tracker.name() + ": a corner pin needs four points (points is " + std::to_string(tracker.points(ref)) +
+                    ")");
+    CornerPinKeys out;
+    for (int i = 0; i < 4; ++i) {
+        const std::string key = TrackerNode::trackParam(i);
+        const auto at = tracker.valueAt(key, ref);
+        out.from[i] = at ? asVec2(*at, tracker.name() + ": " + key) : Vec2{0, 0};
+        if (const Curve* c = tracker.curve(key)) out.to[i] = *c;
+        else out.to[i].setKey(ref, out.from[i]);
+    }
+    return out;
+}
+
 // --- the node
 
 std::vector<ParamSpec> TrackerNode::paramSpecs() const {
     using namespace specs;
-    return {
-        make("track", Kind::Vec2, Vec2{0, 0}, "The tracked feature's position, in pixels (keyed by tracking)", 0, 2000),
-        make("pattern_size", Kind::Int, 25, "Width of the square around the feature that's followed, in pixels", 5,
-             101),
-        make("search_size", Kind::Int, 75, "Width of the square searched on each frame, in pixels", 11, 301),
-        make("min_score", Kind::Double, 0.8, "Tracking stops where the best match scores less (1 is perfect)"),
-        choice("mode", {"none", "stabilize", "match-move"}, "none",
-               "none: input as it is; stabilize: the feature held still; match-move: moved with the feature"),
-        make("reference_frame", Kind::Int, 1, "The frame where the input isn't moved", 0, 1000),
+    std::vector<ParamSpec> out{
+        make("points", Kind::Int, 1, "How many features to track (four for a corner pin)", 1, kMaxPoints),
+        make("track", Kind::Vec2, Vec2{0, 0}, "The first feature's position, in pixels (keyed by tracking)", 0, 2000),
     };
+    for (int i = 1; i < kMaxPoints; ++i)
+        out.push_back(make(trackParam(i), Kind::Vec2, Vec2{0, 0},
+                           "Feature " + std::to_string(i + 1) + "'s position, in pixels (keyed by tracking)", 0, 2000));
+    for (ParamSpec& spec : std::vector<ParamSpec>{
+             make("pattern_size", Kind::Int, 25, "Width of the square around each feature that's followed, in pixels",
+                  5, 101),
+             make("search_size", Kind::Int, 75, "Width of the square searched on each frame, in pixels", 11, 301),
+             make("min_score", Kind::Double, 0.8, "Tracking stops where a best match scores less (1 is perfect)"),
+             choice("pattern", {"first frame", "every frame"}, "first frame",
+                    "What's looked for: the first frame's pattern (no drift), or the frame before's (follows changes, "
+                    "drifts)"),
+             choice("mode", {"none", "stabilize", "match-move"}, "none",
+                    "none: input as it is; stabilize: the features held still; match-move: moved with the features"),
+             choice("transform", {"translate", "rotate and scale"}, "translate",
+                    "How the input is moved: by the features' average movement, or rotated and scaled too (two or "
+                    "more points)"),
+             make("reference_frame", Kind::Int, 1, "The frame where the input isn't moved", 0, 1000),
+         })
+        out.push_back(std::move(spec));
+    return out;
 }
 
-Vec2 TrackerNode::offset(const RenderContext& ctx) const {
-    const auto mode = param<std::string>("mode", "none");
-    if (mode == "none") return {0, 0};
+int TrackerNode::points(double frame) const {
+    const auto v = paramAt("points", frame);
+    const double n = v ? asNumber(*v, name() + ": points") : 1;
+    if (n < 1 || n > kMaxPoints || n != std::round(n)) throw Error(name() + ": points must be 1, 2, 3 or 4");
+    return int(n);
+}
+
+Affine TrackerNode::motion(double frame, double scale) const {
+    auto text = [&](const std::string& key, const std::string& fallback) {
+        const auto v = paramAt(key, frame);
+        const std::string* s = v ? std::get_if<std::string>(&*v) : nullptr;
+        return s ? *s : fallback;
+    };
+    const std::string mode = text("mode", "none");
+    if (mode == "none") return {};
     if (mode != "stabilize" && mode != "match-move")
         throw Error(name() + ": mode must be none, stabilize or match-move, not '" + mode + "'");
-    const double ref = std::round(numberParam("reference_frame", 1));
-    const auto atRef = paramAt("track", ref);
-    const Vec2 from = atRef ? asVec2(*atRef, name() + ": track") : Vec2{0, 0};
-    const Vec2 now = vec2Param("track", {0, 0});
-    const double sign = mode == "stabilize" ? -1 : 1;
-    return {sign * (now[0] - from[0]) * ctx.scale, sign * (now[1] - from[1]) * ctx.scale};
+    const std::string transform = text("transform", "translate");
+    if (transform != "translate" && transform != "rotate and scale")
+        throw Error(name() + ": transform must be translate or rotate and scale, not '" + transform + "'");
+    const auto refValue = paramAt("reference_frame", frame);
+    const double ref = std::round(refValue ? asNumber(*refValue, name() + ": reference_frame") : 1);
+    const int n = points(frame);
+    if (transform == "rotate and scale" && n < 2) throw Error(name() + ": rotate and scale needs two or more points");
+
+    // Where the points are on the reference frame (p) and now (q), and their middles.
+    std::vector<Vec2> p, q;
+    Vec2 pm{0, 0}, qm{0, 0};
+    for (int i = 0; i < n; ++i) {
+        const std::string key = trackParam(i);
+        const auto atRef = paramAt(key, ref), now = paramAt(key, frame);
+        p.push_back(atRef ? asVec2(*atRef, name() + ": " + key) : Vec2{0, 0});
+        q.push_back(now ? asVec2(*now, name() + ": " + key) : Vec2{0, 0});
+        for (int k = 0; k < 2; ++k) pm[k] += p.back()[k] / n, qm[k] += q.back()[k] / n;
+    }
+    // The match-move: the rotation and scale that best fit the points around
+    // their middles (least squares), then the middles' movement.
+    double c = 1, sn = 0;
+    if (transform == "rotate and scale") {
+        double dot = 0, cross = 0, norm = 0;
+        for (int i = 0; i < n; ++i) {
+            const double px = p[i][0] - pm[0], py = p[i][1] - pm[1], qx = q[i][0] - qm[0], qy = q[i][1] - qm[1];
+            dot += px * qx + py * qy;
+            cross += px * qy - py * qx;
+            norm += px * px + py * py;
+        }
+        if (norm < 1e-9) throw Error(name() + ": rotate and scale needs points in different places on the reference frame");
+        c = dot / norm;
+        sn = cross / norm;
+    }
+    Affine m{c, -sn, 0, sn, c, 0};
+    const auto moved = m.apply(pm[0], pm[1]);
+    m.c = qm[0] - moved[0];
+    m.f = qm[1] - moved[1];
+    if (mode == "stabilize") {
+        if (!m.invertible()) throw Error(name() + ": the points have shrunk to nothing: can't stabilize");
+        m = m.inverse();
+    }
+    if (scale != 1) m = Affine::scale(scale, scale) * m * Affine::scale(1 / scale, 1 / scale);
+    return m;
 }
 
 namespace {
-Affine moveBy(Vec2 d) { return Affine::translate(d[0], d[1]); }
 constexpr auto kFilter = resample::Filter::Cubic;
 }  // namespace
 
 ImageInfo TrackerNode::computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const {
     ImageInfo info = *inputs[0];
-    info.dataWindow = resample::mapDataWindow(info.dataWindow, moveBy(offset(ctx)), kFilter);
+    info.dataWindow = resample::mapDataWindow(info.dataWindow, motion(ctx.frame, ctx.scale), kFilter);
     return info;
 }
 
 Box TrackerNode::inputRegion(const RenderContext& ctx, int, const Box& outputRegion) const {
-    return resample::inputRegion(outputRegion, moveBy(offset(ctx)), kFilter);
+    return resample::inputRegion(outputRegion, motion(ctx.frame, ctx.scale), kFilter);
 }
 
 Image TrackerNode::compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const {
-    return resample::apply(*inputs[0], region, moveBy(offset(ctx)), kFilter);
+    return resample::apply(*inputs[0], region, motion(ctx.frame, ctx.scale), kFilter);
 }
 
 void TrackerNode::appendHash(Hasher& h, const RenderContext& ctx) const {
-    // The track at the reference frame (another frame's: not among the
-    // parameters hashed already).
-    const Vec2 d = offset(ctx);
-    h.add(d[0]).add(d[1]);
+    // The tracks at the reference frame (another frame's: not among the
+    // parameters hashed already), through the motion they make.
+    const Affine m = motion(ctx.frame, ctx.scale);
+    for (double v : {m.a, m.b, m.c, m.d, m.e, m.f}) h.add(v);
 }
 
 }  // namespace puke

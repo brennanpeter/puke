@@ -504,15 +504,20 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
     trackStop->setObjectName("trackStop");
     trackStop->setText("Stop");
     trackStop->setToolTip("Stop tracking, keeping the frames tracked so far");
+    auto* trackPin = new QToolButton;
+    trackPin->setObjectName("trackCornerPin");
+    trackPin->setText("CornerPin");
+    trackPin->setToolTip("Make a CornerPin that follows the four tracks (from where they are on the reference frame)");
     auto* trackStatus = new QLabel;
     trackStatus->setObjectName("trackStatus");
     // Why tracking stopped can be long: it's cut off rather than widening
     // the viewer, and in full in the tooltip.
     trackStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    for (QWidget* w : std::initializer_list<QWidget*>{trackBack, trackForward, trackStop, trackStatus}) w->setVisible(false);
+    for (QWidget* w : std::initializer_list<QWidget*>{trackBack, trackForward, trackStop, trackPin, trackStatus})
+        w->setVisible(false);
     bar->addWidget(title_, 1);
     bar->addWidget(trackStatus, 2);
-    for (QWidget* w : std::initializer_list<QWidget*>{trackBack, trackStop, trackForward, draw, proxy_, channel_,
+    for (QWidget* w : std::initializer_list<QWidget*>{trackBack, trackStop, trackForward, trackPin, draw, proxy_, channel_,
                                                        exposure_, display_, view_, fit})
         bar->addWidget(w);
     layout->addLayout(bar);
@@ -529,15 +534,24 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
     canvas_->addTool(tracker_);
     cornerPin_ = new CornerPinTool(doc_, this);
     canvas_->addTool(cornerPin_);
-    auto showTracking = [this, trackBack, trackForward, trackStop, trackStatus] {
+    auto showTracking = [this, trackBack, trackForward, trackStop, trackPin, trackStatus] {
         const bool tracking = tracker_->tracking();
         const bool shown = tracking || tracker_->node();
         for (QWidget* w : std::initializer_list<QWidget*>{trackBack, trackForward, trackStop, trackStatus}) w->setVisible(shown);
         trackBack->setEnabled(!tracking);
         trackForward->setEnabled(!tracking);
         trackStop->setEnabled(tracking);
+        // Only for four points.
+        bool four = false;
+        try {
+            four = tracker_->node() && tracker_->node()->points(doc_.frame()) == 4;
+        } catch (const puke::Error&) {
+        }
+        trackPin->setVisible(four);
+        trackPin->setEnabled(!tracking);
     };
     connect(&doc_, &Document::selectionChanged, this, showTracking);
+    connect(&doc_, &Document::paramChanged, this, showTracking);
     connect(tracker_, &TrackerTool::trackingChanged, this, showTracking);
     auto setTrackStatus = [trackStatus](const QString& text) {
         trackStatus->setText(text);
@@ -551,6 +565,16 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
     connect(trackBack, &QToolButton::clicked, this, [startTracking] { startTracking(false); });
     connect(trackForward, &QToolButton::clicked, this, [startTracking] { startTracking(true); });
     connect(trackStop, &QToolButton::clicked, tracker_, &TrackerTool::stop);
+    connect(trackPin, &QToolButton::clicked, this, [this, setTrackStatus] {
+        puke::TrackerNode* t = tracker_->node();
+        if (!t) return;
+        try {
+            const puke::Node& pin = doc_.cornerPinFromTracker(*t);
+            setTrackStatus(QString("Made %1: connect what it should move to its input").arg(QString::fromStdString(pin.name())));
+        } catch (const puke::Error& e) {
+            setTrackStatus(QString::fromStdString(e.what()));
+        }
+    });
     connect(&doc_, &Document::selectionChanged, this, &Viewer::updateOverlay);
     connect(&doc_, &Document::structureChanged, this, &Viewer::updateOverlay);
     connect(&doc_, &Document::paramChanged, this, [this](puke::Node* n) {

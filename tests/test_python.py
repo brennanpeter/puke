@@ -550,7 +550,7 @@ class ProjectTests(TempDirTest):
         r = t.track(1, 9)
         self.assertEqual(r["stopped"], "")
         self.assertEqual([k[0] for k in r["keys"]], [float(f) for f in range(1, 10)])
-        for frame, (x, y), score in r["keys"]:
+        for frame, [(x, y)], score in r["keys"]:
             self.assertAlmostEqual(x, 40 + 2 * (frame - 1), delta=0.05)
             self.assertAlmostEqual(y, 30 + (frame - 1), delta=0.05)
             self.assertGreater(score, 0.95)
@@ -569,6 +569,15 @@ class ProjectTests(TempDirTest):
         t2["track"] = (40, 30)
         self.assertEqual(len(t2.track(1, 3, apply=False)["keys"]), 3)
         self.assertFalse(t2.animated("track"))
+        # Two points: both keyed, each moving with the disc.
+        t2["points"] = 2
+        t2["track2"] = (48, 30)  # on its edge
+        r = t2.track(1, 5)
+        self.assertEqual(r["stopped"], "")
+        frame, (p1, p2), score = r["keys"][-1]
+        self.assertAlmostEqual(p2[0], 48 + 8, delta=0.1)
+        self.assertAlmostEqual(p2[1], 30 + 4, delta=0.1)
+        self.assertTrue(t2.animated("track") and t2.animated("track2"))
         with self.assertRaisesRegex(puke.Error, "only Tracker nodes track"):
             move.track(1, 3)
 

@@ -204,7 +204,7 @@ Key decisions:
     and Linear Rec.2020, when the OCIO config has them. The MCP server's
     `image_info` says what a Read's auto chose.
 - [x] **Tracking**
-  - **Tracker** node (one point, translation). `trackFrames()`
+  - **Tracker** node (one point, translation; up to four since Tracker v2). `trackFrames()`
     follows a pattern from the first frame by zero-mean normalized
     cross-correlation of brightness, to a fraction of a pixel, and stops
     where the match falls below `min_score`; the node keys `track` and can
@@ -267,13 +267,14 @@ In planned order. Items further down are less settled.
 - Done: **CornerPin** (a perspective warp taking four points to four
   others; unset corners are the input's; its corners dragged in the
   viewer).
-- Tracker v2: up to four points; rotation and scale from two; a button
-  (and an MCP tool) that makes a CornerPin from four tracks, keyed. A
-  pattern that updates as it goes, with drift. Then a planar tracker (a
-  whole surface).
+- Done: **Tracker v2**: up to four points; stabilize and match-move by
+  translation, or rotation and scale too (the best fit to the points); a
+  pattern from the first frame or every frame; a viewer button and an
+  MCP tool (`make_corner_pin`) that make a CornerPin following four
+  tracks; tracks drawn and dragged where they are on a stabilized or
+  match-moved view of the Tracker.
 - A recipe replacing a sign or screen seen in perspective.
-- Fix the viewer drawing the track in the input's space on a stabilized
-  or match-moved view (Known gaps).
+- Then a planar tracker (a whole surface, not four points).
 
 ### 5. Lens distortion
 - STMap: moves pixels by a UV map, so distortion from Blender,
@@ -346,9 +347,6 @@ Smaller items already marked in the code:
   and renders, but every render hands its caller a new image.
   Crop and Transform still read through bounds-checked `Image::at()`.
 - **GUI**: there's no keyboard shortcuts editor.
-- **Tracker**: the viewer draws the track where the feature is in the
-  Tracker's input, so it doesn't line up with a stabilized or
-  match-moved view of the Tracker itself (`gui/TrackerTool.h`).
 - **Animation**: OFX plugins' paramGetDerivative() and paramGetIntegral()
   treat parameters as constant, and their key functions see no keys.
   Python's `node.params` lists plain values only (animated ones: `keys()`).

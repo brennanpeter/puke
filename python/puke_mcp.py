@@ -177,12 +177,54 @@ class LocalBackend:
         self._edit(lambda: [self.node(node).clear(k) for k in names])
 
     def set_keys(self, node, param, keys, interpolation) -> None:
+        self.set_curves(node, {param: keys}, interpolation)
+
+    def set_curves(self, node, curves, interpolation) -> None:
+        """Keys several parameters ({param: [[frame, value], ...]}) as one edit."""
+
         def go():
             n = self.node(node)
-            for frame, value in keys:
-                n.set_key(param, float(frame), value, interpolation)
+            for param, keys in curves.items():
+                for frame, value in keys:
+                    n.set_key(param, float(frame), value, interpolation)
 
         self._edit(go)
+
+    def make_corner_pin(self, tracker, name) -> str:
+        """A CornerPin following a four-point Tracker, as puke_gui's makes it
+        (Document::cornerPinFromTracker): from the tracks on its reference
+        frame, to the tracks."""
+
+        def go():
+            t = self.node(tracker)
+            if t.type != "Tracker":
+                raise ValueError(f"{tracker} is a {t.type}, not a Tracker")
+
+            def value(key, frame, default):
+                try:
+                    return t.value_at(key, frame)
+                except KeyError:  # unset: the default
+                    return default
+
+            ref = round(value("reference_frame", 0, 1))
+            points = round(value("points", ref, 1))
+            if points != 4:
+                raise ValueError(f"{tracker}: a corner pin needs four points (points is {points})")
+            pin = self.graph.create("CornerPin", name)
+            for i in range(4):
+                key = "track" if i == 0 else f"track{i + 1}"
+                at = value(key, ref, (0.0, 0.0))
+                pin[f"from{i + 1}"] = at
+                if t.animated(key):
+                    for frame, v, _ in t.keys(key):
+                        pin.set_key(f"to{i + 1}", frame, v, "linear")
+                else:
+                    pin[f"to{i + 1}"] = at
+            if t.position is not None:
+                pin.position = (t.position[0] + 150, t.position[1])
+            return pin.name
+
+        return self._edit(go)
 
     def connect(self, source, target, input) -> None:
         self._edit(lambda: self.graph.connect(self.node(source), self.node(target), input))
@@ -344,6 +386,12 @@ class GuiBackend:
 
     def set_keys(self, node, param, keys, interpolation) -> None:
         self.call("set_keys", node=node, param=param, keys=keys, interpolation=interpolation)
+
+    def set_curves(self, node, curves, interpolation) -> None:
+        self.call("set_keys", node=node, curves=curves, interpolation=interpolation)
+
+    def make_corner_pin(self, tracker, name) -> str:
+        return self.call("make_corner_pin", tracker=tracker, name=name)["name"]
 
     def connect(self, source, target, input) -> None:
         self.call("connect", source=source, target=target, input=input)
@@ -631,24 +679,36 @@ def build_server(session: Session) -> MCPServer:
 
     @mcp.tool()
     def track(node: str, first_frame: int, last_frame: int) -> dict[str, Any]:
-        """Tracker nodes: follows the tracked feature from first_frame to last_frame (either way),
-        starting from its `track` position at first_frame, and keys `track` on every frame tracked.
-        Set `track` on first_frame to the feature first (a corner or spot with detail around it).
-        Says where and why it stopped if it couldn't follow the feature all the way."""
+        """Tracker nodes: follows the tracked features (`points` of them: track, track2...) from first_frame
+        to last_frame (either way), starting from their positions at first_frame, and keys them on every
+        frame tracked. Set them on first_frame first (corners or spots with detail around them; for a
+        corner pin, four going round the surface: top left, top right, bottom right, bottom left). Says
+        where and why it stopped if it couldn't follow them all the way."""
         n = s.node(node)
         if n.type != "Tracker":
             raise ValueError(f"{node} is a {n.type}; only Tracker nodes track")
         r = n.track(first_frame, last_frame, apply=False)  # on this server's copy; keyed through the backend
-        keys = [[f, list(p)] for f, p, _ in r["keys"]]
-        s.backend.set_keys(node, "track", keys, "linear")
+        points = len(r["keys"][0][1]) if r["keys"] else 0
+        curves = {("track" if i == 0 else f"track{i + 1}"): [[f, list(ps[i])] for f, ps, _ in r["keys"]]
+                  for i in range(points)}
+        if curves:
+            s.backend.set_curves(node, curves, "linear")  # one undo step
         scores = [score for _, _, score in r["keys"][1:]]
-        out: dict[str, Any] = {"node": node, "frames_tracked": len(keys),
-                               "last_frame_tracked": keys[-1][0] if keys else None}
+        out: dict[str, Any] = {"node": node, "points": points, "frames_tracked": len(r["keys"]),
+                               "last_frame_tracked": r["keys"][-1][0] if r["keys"] else None}
         if scores:
             out["worst_score"] = round(min(scores), 3)
         if r["stopped"]:
             out["stopped"] = r["stopped"]
         return out
+
+    @mcp.tool()
+    def make_corner_pin(tracker: str, name: str | None = None) -> dict[str, Any]:
+        """Makes a CornerPin that follows a four-point Tracker's tracks: its from corners are the tracks on
+        the Tracker's reference_frame, its to corners the tracks, keyed on every frame. Connect what it
+        should move (an image placed as it should look on the reference frame) to its input, or set its
+        from corners to that image's corners instead. invert on the CornerPin stabilizes instead."""
+        return summarize(s.node(s.backend.make_corner_pin(tracker, name)))
 
     @mcp.tool()
     def connect(source: str, target: str, input: int = 0) -> dict[str, Any]:

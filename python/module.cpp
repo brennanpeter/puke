@@ -529,23 +529,23 @@ Values are bool, int, float, str, or a sequence of 2 (Vec2) or 4 (Color) numbers
                 const auto* tracker = dynamic_cast<const puke::TrackerNode*>(&n.get());
                 if (!tracker) throw puke::Error(n.get().name() + ": only Tracker nodes track");
                 const puke::TrackResult r = puke::trackFrames(*tracker, n.graph->settings(), first, last);
-                if (apply) {
-                    puke::Curve c = n.get().curve("track") ? *n.get().curve("track") : puke::Curve{};
-                    for (const auto& k : r.keys) c.setKey(k.frame, k.position, puke::Curve::Interp::Linear);
-                    n.get().setCurve("track", std::move(c));
-                }
+                if (apply)
+                    for (auto& [key, curve] : puke::trackedCurves(*tracker, r)) n.get().setCurve(key, std::move(curve));
                 py::list keys;
-                for (const auto& k : r.keys)
-                    keys.append(py::make_tuple(k.frame, py::make_tuple(k.position[0], k.position[1]), k.score));
+                for (const auto& k : r.keys) {
+                    py::list positions;
+                    for (const auto& p : k.positions) positions.append(py::make_tuple(p[0], p[1]));
+                    keys.append(py::make_tuple(k.frame, positions, k.score));
+                }
                 py::dict out;
                 out["keys"] = keys;
                 out["stopped"] = r.stopped;
                 return out;
             },
             "first"_a, "last"_a, "apply"_a = true,
-            "Tracker only: follows its feature from frame `first` to `last` (either way), from its track at "
-            "`first`. With apply, keys `track` on every frame tracked (linear). Returns {'keys': [(frame, (x, y), "
-            "score)], 'stopped': why it stopped short, or ''}.")
+            "Tracker only: follows its features (`points` of them) from frame `first` to `last` (either way), "
+            "from their tracks at `first`. With apply, keys track, track2... on every frame tracked (linear). "
+            "Returns {'keys': [(frame, [(x, y) per point], worst score)], 'stopped': why it stopped short, or ''}.")
         .def(
             "get",
             [](const NodeRef& n, const std::string& key, py::object fallback) {

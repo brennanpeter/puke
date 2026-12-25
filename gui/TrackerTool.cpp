@@ -62,50 +62,81 @@ std::optional<TrackerTool::Boxes> TrackerTool::boxes() const {
     if (!n) return std::nullopt;
     Boxes b;
     const int frame = doc_.frame();
-    if (const auto v = n->valueAt("track", frame)) {
-        const auto p = asPoint(*v);
-        if (!p) return std::nullopt;  // typed in wrong: the render says so
-        b.center = *p;
+    try {
+        const int points = n->points(frame);
+        for (int i = 0; i < points; ++i) {
+            QPointF center;
+            if (const auto v = n->valueAt(puke::TrackerNode::trackParam(i), frame)) {
+                const auto p = asPoint(*v);
+                if (!p) return std::nullopt;  // typed in wrong: the render says so
+                center = *p;
+            }
+            b.centers.push_back(center);
+        }
+        if (doc_.viewed() == n) b.view = n->motion(frame);
+    } catch (const puke::Error&) {  // the render says what's wrong
+        return std::nullopt;
     }
     if (const auto v = n->valueAt("pattern_size", frame)) b.pattern = int(std::lround(asNumber(*v, 25)));
     if (const auto v = n->valueAt("search_size", frame)) b.search = int(std::lround(asNumber(*v, 75)));
     return b;
 }
 
+namespace {
+
+QPointF mapped(const puke::Affine& m, QPointF p) {
+    const auto [x, y] = m.apply(p.x(), p.y());
+    return {x, y};
+}
+
+// The view's scale (how big a square looks), for hit testing in the input's pixels.
+double viewScale(const puke::Affine& m) { return std::sqrt(std::fabs(m.determinant())); }
+
+}  // namespace
+
 bool TrackerTool::press(QPointF p, double tolerance) {
     const auto b = boxes();
-    if (!b) return false;
-    const QRectF pattern = square(b->center, b->pattern), search = square(b->center, b->search);
-    // Inside the pattern square moves the track, except near its edge (a
+    if (!b || !b->view.invertible()) return false;
+    // In the input's pixels, as the squares are.
+    const QPointF at = mapped(b->view.inverse(), p);
+    tolerance /= viewScale(b->view);
+    // Inside a pattern square moves its track, except near its edge (a
     // square too small on screen to have an inside and an edge is all inside).
     const bool small = b->pattern < 4 * tolerance;
-    if (pattern.contains(p) && (small || edgeDistance(pattern, p) > tolerance))
-        drag_ = Drag::Move;
-    else if (edgeDistance(pattern, p) <= tolerance)
-        drag_ = Drag::Pattern;
-    else if (edgeDistance(search, p) <= tolerance)
-        drag_ = Drag::Search;
-    else
-        return false;
-    dragFrom_ = p;
+    drag_ = Drag::None;
+    for (int i = 0; i < int(b->centers.size()) && drag_ == Drag::None; ++i) {
+        const QRectF pattern = square(b->centers[i], b->pattern), search = square(b->centers[i], b->search);
+        if (pattern.contains(at) && (small || edgeDistance(pattern, at) > tolerance))
+            drag_ = Drag::Move;
+        else if (edgeDistance(pattern, at) <= tolerance)
+            drag_ = Drag::Pattern;
+        else if (edgeDistance(search, at) <= tolerance)
+            drag_ = Drag::Search;
+        dragPoint_ = i;
+    }
+    if (drag_ == Drag::None) return false;
+    dragFrom_ = at;
+    dragView_ = b->view;
     return true;
 }
 
 bool TrackerTool::move(QPointF p) {
     puke::TrackerNode* n = node();
     const auto b = boxes();
-    if (drag_ == Drag::None || !n || !b) return false;
+    if (drag_ == Drag::None || !n || !b || dragPoint_ >= int(b->centers.size())) return false;
+    const QPointF at = mapped(dragView_.inverse(), p);
     if (!editOpen_) {
-        doc_.beginEdit(drag_ == Drag::Move ? "Move track" : "Resize track square");
+        doc_.beginEdit(drag_ == Drag::Move ? "Move track" : "Resize track squares");
         editOpen_ = true;
     }
+    const QPointF center = b->centers[dragPoint_];
     if (drag_ == Drag::Move) {
-        const QPointF to = b->center + (p - dragFrom_);
-        dragFrom_ = p;
-        doc_.setParam(*n, "track", puke::Vec2{to.x(), to.y()});
+        const QPointF to = center + (at - dragFrom_);
+        dragFrom_ = at;
+        doc_.setParam(*n, puke::TrackerNode::trackParam(dragPoint_), puke::Vec2{to.x(), to.y()});
     } else {
         // Square, centred on the track: twice the further of the two distances.
-        const QPointF d = p - b->center;
+        const QPointF d = at - center;
         const int size = int(std::lround(2 * std::max(std::abs(d.x()), std::abs(d.y()))));
         // The search square stays at least 2 pixels wider than the pattern's.
         if (drag_ == Drag::Pattern) doc_.setParam(*n, "pattern_size", std::clamp(size, 3, std::max(3, b->search - 2)));
@@ -128,47 +159,59 @@ void TrackerTool::paint(QPainter& p, const std::function<QPointF(QPointF)>& toWi
     puke::TrackerNode* n = node();
     const auto b = boxes();
     if (!b) return;
+    // Input pixels to the widget, through the view's movement.
+    auto toScreen = [&](QPointF q) { return toWidget(mapped(b->view, q)); };
     p.setRenderHint(QPainter::Antialiasing);
     const QColor path(120, 200, 255), live(255, 230, 150), box(255, 190, 60);
 
-    // The track's path: its keys, then what's being tracked now.
+    // The tracks' paths: their keys, then what's being tracked now.
     auto drawPath = [&](const std::vector<QPointF>& points, const QColor& color) {
         if (points.empty()) return;
         QPainterPath line;
-        line.moveTo(toWidget(points[0]));
-        for (std::size_t i = 1; i < points.size(); ++i) line.lineTo(toWidget(points[i]));
+        line.moveTo(toScreen(points[0]));
+        for (std::size_t i = 1; i < points.size(); ++i) line.lineTo(toScreen(points[i]));
         p.setPen(QPen(color, 1));
         p.setBrush(Qt::NoBrush);
         p.drawPath(line);
         p.setPen(Qt::NoPen);
         p.setBrush(color);
-        for (const QPointF& q : points) p.drawEllipse(toWidget(q), 1.5, 1.5);
+        for (const QPointF& q : points) p.drawEllipse(toScreen(q), 1.5, 1.5);
     };
-    if (const puke::Curve* c = n->curve("track")) {
-        std::vector<QPointF> keys;
-        for (const auto& k : c->keys())
-            if (const auto q = asPoint(k.value)) keys.push_back(*q);
-        drawPath(keys, path);
-    }
-    if (tracking() && trackedNode_.lock().get() == n) {
-        std::vector<QPointF> keys;
-        for (const auto& k : keys_) keys.emplace_back(k.position[0], k.position[1]);
-        drawPath(keys, live);
+    const int count = int(b->centers.size());
+    for (int i = 0; i < count; ++i) {
+        if (const puke::Curve* c = n->curve(puke::TrackerNode::trackParam(i))) {
+            std::vector<QPointF> keys;
+            for (const auto& k : c->keys())
+                if (const auto q = asPoint(k.value)) keys.push_back(*q);
+            drawPath(keys, path);
+        }
+        if (tracking() && trackedNode_.lock().get() == n) {
+            std::vector<QPointF> keys;
+            for (const auto& k : keys_)
+                if (i < int(k.positions.size())) keys.emplace_back(k.positions[i][0], k.positions[i][1]);
+            drawPath(keys, live);
+        }
     }
 
-    const QRectF pattern(toWidget(square(b->center, b->pattern).topLeft()),
-                         toWidget(square(b->center, b->pattern).bottomRight()));
-    const QRectF search(toWidget(square(b->center, b->search).topLeft()),
-                        toWidget(square(b->center, b->search).bottomRight()));
-    p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(box, 1, Qt::DashLine));
-    p.drawRect(search);
-    p.setPen(QPen(box, 1.5));
-    p.drawRect(pattern);
-    const QPointF c = toWidget(b->center);
-    p.drawLine(c - QPointF(5, 0), c + QPointF(5, 0));
-    p.drawLine(c - QPointF(0, 5), c + QPointF(0, 5));
-    p.drawText(search.bottomLeft() + QPointF(0, 14), QString::fromStdString(n->name()));
+    auto quad = [&](const QRectF& r) {
+        QPolygonF poly;
+        for (const QPointF& c : {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()}) poly << toScreen(c);
+        return poly;
+    };
+    for (int i = 0; i < count; ++i) {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(box, 1, Qt::DashLine));
+        const QPolygonF search = quad(square(b->centers[i], b->search));
+        p.drawPolygon(search);
+        p.setPen(QPen(box, 1.5));
+        p.drawPolygon(quad(square(b->centers[i], b->pattern)));
+        const QPointF c = toScreen(b->centers[i]);
+        p.drawLine(c - QPointF(5, 0), c + QPointF(5, 0));
+        p.drawLine(c - QPointF(0, 5), c + QPointF(0, 5));
+        QString label = QString::fromStdString(n->name());
+        if (count > 1) label += QString(" %1").arg(i + 1);
+        p.drawText(search.boundingRect().bottomLeft() + QPointF(0, 14), label);
+    }
 }
 
 bool TrackerTool::track(bool forward, QString* error) {
@@ -254,12 +297,10 @@ void TrackerTool::finish(const puke::TrackResult& result) {
     const std::shared_ptr<puke::Node> n = trackedNode_.lock();
     const auto& nodes = doc_.graph().nodes();
     if (tracked > 0 && n && std::find(nodes.begin(), nodes.end(), n) != nodes.end()) {
-        puke::Curve curve = n->curve("track") ? *n->curve("track") : puke::Curve{};
-        for (const puke::TrackKey& k : keys)
-            curve.setKey(k.frame, k.position, puke::Curve::Interp::Linear);
         const QString name = QString("Track %1 %2").arg(QString::fromStdString(n->name()), forward_ ? "forward" : "backward");
         doc_.beginEdit(name);  // its own undo step, not merged with a drag before it
-        doc_.editCurve(*n, "track", std::move(curve), name);
+        for (auto& [key, curve] : puke::trackedCurves(static_cast<const puke::TrackerNode&>(*n), result))
+            doc_.editCurve(*n, key, std::move(curve), name);
         doc_.endEdit();
         doc_.setFrame(int(keys.back().frame));
     } else if (tracked > 0) {

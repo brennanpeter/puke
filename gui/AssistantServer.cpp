@@ -14,6 +14,7 @@
 #include "Viewer.h"
 #include "puke/color/ColorConfig.h"
 #include "puke/graph/Graph.h"
+#include "puke/nodes/TrackerNode.h"
 #include "puke/project/Project.h"
 
 namespace pukegui {
@@ -236,18 +237,42 @@ std::string AssistantServer::handle(const std::string& line) {
             for (const Json& k : need(params, "names")) doc_.clearParam(n, k.get<std::string>());
             step.done();
         } else if (method == "set_keys") {
+            // One parameter's keys (param, keys), or several's at once
+            // (curves: {param: keys}), as one undo step.
             puke::Node& n = node(doc_, str(params, "node"));
-            const std::string key = str(params, "param");
             const auto interp = puke::Curve::parseInterp(opt<std::string>(params, "interpolation").value_or("smooth"));
-            puke::Curve c = n.curve(key) ? *n.curve(key) : puke::Curve{};
-            for (const Json& k : need(params, "keys")) {
-                if (!k.is_array() || k.size() != 2 || !k[0].is_number())
-                    throw Refused("each key must be [frame, value]");
-                c.setKey(k[0].get<double>(), value(key, k[1]), interp);
+            std::vector<std::pair<std::string, const Json*>> wanted;
+            if (auto it = params.find("curves"); it != params.end()) {
+                if (!it->is_object()) throw Refused("'curves' must be an object of parameter: keys");
+                for (const auto& [k, keys] : it->items()) wanted.emplace_back(k, &keys);
+            } else {
+                wanted.emplace_back(str(params, "param"), &need(params, "keys"));
             }
-            Step step(doc_, QString("animate %1.%2").arg(QString::fromStdString(n.name()), QString::fromStdString(key)));
-            doc_.editCurve(n, key, c, QString("Animate %1").arg(QString::fromStdString(key)));
+            std::vector<std::pair<std::string, puke::Curve>> curves;
+            for (const auto& [key, keys] : wanted) {
+                puke::Curve c = n.curve(key) ? *n.curve(key) : puke::Curve{};
+                if (!keys->is_array()) throw Refused("keys must be a list of [frame, value]");
+                for (const Json& k : *keys) {
+                    if (!k.is_array() || k.size() != 2 || !k[0].is_number())
+                        throw Refused("each key must be [frame, value]");
+                    c.setKey(k[0].get<double>(), value(key, k[1]), interp);
+                }
+                curves.emplace_back(key, std::move(c));
+            }
+            const std::string what = wanted.size() == 1 ? n.name() + "." + wanted[0].first : n.name();
+            Step step(doc_, QString("animate %1").arg(QString::fromStdString(what)));
+            for (auto& [key, c] : curves) doc_.editCurve(n, key, std::move(c), QString("Animate %1").arg(QString::fromStdString(key)));
             step.done();
+        } else if (method == "make_corner_pin") {
+            puke::Node& t = node(doc_, str(params, "tracker"));
+            const auto* tracker = dynamic_cast<const puke::TrackerNode*>(&t);
+            if (!tracker) throw Refused(t.name() + " isn't a Tracker");
+            Step step(doc_, QString("make a CornerPin from %1").arg(QString::fromStdString(t.name())));
+            puke::Node& pin = doc_.cornerPinFromTracker(*tracker);
+            if (auto name = opt<std::string>(params, "name")) doc_.renameNode(pin, *name);
+            step.done();
+            result = {{"name", pin.name()}};
+            emit nodeTouched(&pin);
         } else if (method == "connect") {
             puke::Node& src = node(doc_, str(params, "source"));
             puke::Node& dst = node(doc_, str(params, "target"));
