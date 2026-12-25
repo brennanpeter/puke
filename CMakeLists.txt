@@ -39,6 +39,7 @@ add_library(puke_core
     src/nodes/TrackerNode.cpp
     src/nodes/WriteNode.cpp
     src/nodes/DespillNode.cpp
+    src/nodes/GrainNodes.cpp
     src/nodes/GradeNode.cpp
     src/nodes/KeyerNode.cpp
     src/nodes/MergeNode.cpp

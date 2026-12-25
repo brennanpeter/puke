@@ -17,6 +17,7 @@ checks.
 | [Sign replacement with a tracked patch](sign-replacement/recipe.md) | A new sign stuck to a wall in a moving shot, with the plate's light, focus and motion blur |
 | [Motion blur on an animated element](motion-blur/recipe.md) | An element animated in the comp, smeared along its path like everything the camera filmed |
 | [Retime and speed ramp](retime/recipe.md) | Slow motion, fast motion and ramps between them, blending or holding frames |
+| [Matching the plate's grain](grain-matching/recipe.md) | Clean elements grained like the footage, measured from the plate |
 
 ## The footage
 
@@ -45,8 +46,10 @@ checks every recipe, so follow the format:
 - **Sections** (`##`, in this order): What it is, The graph, Step by
   step, Common mistakes, Checking it. Going further is optional.
 - **Checking it** has a table with the columns Node, Frame, Region
-  (`x0 y0 x1 y1`), Channel, Stat (`min`, `max` or `mean`), Expect
-  (`≤ 0.01`, `≥ 0.9` or `0.1 to 0.2`) and Why. The test renders each
+  (`x0 y0 x1 y1`), Channel, Stat (`min`, `max` or `mean`, as
+  `pixel_stats` gives them, or `noise` or `grain_size`, as
+  `measure_grain` does), Expect (`≤ 0.01`, `≥ 0.9` or `0.1 to 0.2`) and
+  Why. The test renders each
   node in the example comp over the region and checks the stat, so a
   recipe can't quietly break when a node changes. Pick regions an
   artist can find too: a clean patch of screen, the middle of a jacket.

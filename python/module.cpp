@@ -39,6 +39,7 @@
 #include "puke/engine/Engine.h"
 #include "puke/engine/Snapshot.h"
 #include "puke/graph/Graph.h"
+#include "puke/nodes/GrainNodes.h"
 #include "puke/nodes/ReadNode.h"
 #include "puke/nodes/Registry.h"
 #include "puke/nodes/TrackerNode.h"
@@ -203,6 +204,33 @@ PYBIND11_MODULE(puke, m) {
         "A rendered (working-space) image as PNG bytes, looking as it does in puke's viewer: exposure in "
         "stops, then the OCIO display and view (empty: the config's defaults). channel: rgb, or r, g, b or "
         "a shown as gray.");
+
+    m.def(
+        "measure_grain",
+        [](const Image& image, std::optional<Box> region) {
+            const Box r = region.value_or(image.region());
+            if (image.region().intersect(r) != r) throw Error("measure_grain: the region isn't inside the image");
+            puke::GrainMeasure g;
+            {
+                py::gil_scoped_release nogil;
+                g = puke::measureGrain(image, r);
+            }
+            py::dict out;
+            static const char* names[] = {"R", "G", "B"};
+            for (int k = 0; k < 3; ++k) {
+                if (image.channelIndex(names[k]) < 0) continue;
+                py::dict d;
+                d["mean"] = g.channels[k].mean;
+                d["noise"] = g.channels[k].noise;
+                d["size"] = g.channels[k].size;
+                out[names[k]] = d;
+            }
+            return out;
+        },
+        "image"_a, "region"_a = py::none(),
+        "The grain in a flat patch of `image` (default: all of it), per channel R, G, B: its mean, the "
+        "grain's standard deviation ('noise') and its width in pixels ('size'), as AddGrain's parameters "
+        "mean them. The patch should have no detail of its own; at least 24 pixels each way.");
 
     // ------------------------------------------------------------ Box
 

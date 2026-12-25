@@ -7,6 +7,7 @@
 #include "puke/nodes/ColorSpaceNode.h"
 #include "puke/nodes/ConstantNode.h"
 #include "puke/nodes/DespillNode.h"
+#include "puke/nodes/GrainNodes.h"
 #include "puke/nodes/KeyerNode.h"
 #include "puke/nodes/ShuffleNode.h"
 #include "puke/nodes/TimeNodes.h"
@@ -36,6 +37,7 @@ Factory make() {
 // std::map, so nodeTypes() comes out sorted.
 const std::map<std::string, Factory>& registry() {
     static const std::map<std::string, Factory> types{
+        {"AddGrain", make<AddGrainNode>()},
         {"Backdrop", make<BackdropNode>()},
         {"Blur", make<BlurNode>()},
         {"ColorSpace", make<ColorSpaceNode>()},

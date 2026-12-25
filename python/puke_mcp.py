@@ -744,6 +744,35 @@ def build_server(session: Session) -> MCPServer:
             raise ValueError("region too big: at most 4096x4096 pixels")
         return {"region": list(box), "channels": s.engine.render(n, region=box, frame=f).stats()}
 
+    @mcp.tool()
+    def measure_grain(
+        node: str, region: list[int], frame: float | None = None, response: float = 0.5
+    ) -> dict[str, Any]:
+        """The grain in a flat patch of a node's image ([x0, y0, x1, y1], at least 24 pixels each way, with
+        no detail of its own: a clean patch of screen, sky or wall), per channel: its mean, the grain's
+        standard deviation (noise) and width in pixels (size). Also AddGrain settings that match it, for
+        the given response (0.5 suits digital footage, about 1 film; measure two patches of different
+        brightness to find it: response = log(noise2 / noise1) / log(mean2 / mean1))."""
+        n = s.node(node)
+        box = puke.Box(*region)
+        if box.area > 4096 * 4096:
+            raise ValueError("region too big: at most 4096x4096 pixels")
+        measured = puke.measure_grain(s.engine.render(n, region=box, frame=s.frame(frame)))
+        if not measured:
+            raise ValueError(f"{node} has no R, G or B channel")
+        size, intensity = [0.0] * 4, [0.0] * 4
+        for i, c in enumerate("RGB"):
+            m = measured.get(c)
+            if m:
+                size[i] = round(m["size"], 2)
+                level = (max(m["mean"], 1e-6) / 0.18) ** response
+                intensity[i] = round(m["noise"] / level, 5)
+        return {
+            "region": list(box),
+            "channels": {c: {k: round(v, 5) for k, v in m.items()} for c, m in measured.items()},
+            "addgrain": {"size": size, "intensity": intensity, "response": response},
+        }
+
     # ------------------------------------------------------------ files
 
     @mcp.tool()

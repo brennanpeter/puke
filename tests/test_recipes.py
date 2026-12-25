@@ -50,8 +50,12 @@ def check_recipe(recipe, types, engine):
     for c in recipe.checks:
         if c.node not in nodes:
             continue
-        stats = engine.render(nodes[c.node], region=puke.Box(*c.region), frame=c.frame).stats()
-        value = stats.get(c.channel, {}).get(c.stat)
+        image = engine.render(nodes[c.node], region=puke.Box(*c.region), frame=c.frame)
+        if c.stat in ("noise", "grain_size"):
+            grain = puke.measure_grain(image).get(c.channel, {})
+            value = grain.get("size" if c.stat == "grain_size" else "noise")
+        else:
+            value = image.stats().get(c.channel, {}).get(c.stat)
         check(value is not None and c.passes(value),
               f"{recipe.name}: {c.node} {c.channel} {c.stat} at frame {c.frame:g} is {value}, expected {c.expect}"
               f" ({c.why})")

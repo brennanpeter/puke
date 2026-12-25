@@ -251,10 +251,12 @@ In planned order. Items further down are less settled.
   builds: junior artists won't build from source.
 
 ### 3. Grain
-- AddGrain: procedural grain, size and intensity per channel, responding
-  to brightness, film or digital.
-- Grain matching: measure a flat patch of the plate and set AddGrain to
-  match (a good job for the assistant).
+- Done: **AddGrain** (size and intensity per channel, a brightness
+  response, the same however it's tiled, grained through alpha), and
+  **grain matching**: `measure_grain` (Python and the MCP server, which
+  suggests AddGrain settings) and a recipe for it.
+- Measuring grain in puke_gui (drag a box in the viewer, as for picking
+  a color), so artists can match grain without Python or the assistant.
 - Denoise (median, temporal for locked-off plates) and regrain: the
   plate's own grain (plate minus denoised) put back over the comp, so CG
   elements look filmed in camera.

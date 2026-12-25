@@ -1,5 +1,6 @@
 // Crop, Reformat, Shuffle, Premult/Unpremult, Blur, Keyer, Despill, the
-// time nodes (TimeOffset, FrameHold, FrameBlend, TimeBlur) and Tracker.
+// time nodes (TimeOffset, FrameHold, FrameBlend, TimeBlur), Tracker and
+// AddGrain.
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include "puke/engine/Engine.h"
 #include "puke/graph/Graph.h"
 #include "puke/nodes/BlurNode.h"
+#include "puke/nodes/GrainNodes.h"
 #include "puke/nodes/Registry.h"
 #include "puke/nodes/TimeNodes.h"
 #include "puke/nodes/TrackerNode.h"
@@ -41,6 +43,16 @@ Image renderChecked(const Node& node, const RenderContext& ctx = {}) {
 float coord(int x, int y, int c) { return static_cast<float>(x + 100 * y) + c / 10.0f; }
 
 }  // namespace
+
+// The mean and standard deviation of channel c over an image.
+std::pair<double, double> meanAndDeviation(const Image& img, int c) {
+    double sum = 0, sumSq = 0;
+    const Box& r = img.region();
+    for (int y = r.y0; y < r.y1; ++y)
+        for (int x = r.x0; x < r.x1; ++x) sum += img.pixel(x, y)[c], sumSq += double(img.pixel(x, y)[c]) * img.pixel(x, y)[c];
+    const double n = double(r.area()), mean = sum / n;
+    return {mean, std::sqrt(std::max(0.0, sumSq / n - mean * mean))};
+}
 
 static void testCrop() {
     Graph g;
@@ -1000,6 +1012,62 @@ static void testTrackerMoves() {
     CHECK_THROWS(e.info(tracker, at5), "mode must be none, stabilize or match-move");
 }
 
+static void testAddGrain() {
+    Graph g;
+    const Box box{0, 0, 96, 96};
+    // Mid-gray (0.18), four times brighter in G, with an alpha of 1.
+    auto& src = g.create<SourceNode>("Src", box, ChannelList{"R", "G", "B", "A"},
+                                     [](int, int, int c) { return c == 1 ? 0.72f : c == 3 ? 1.0f : 0.18f; }, box);
+    Node& grain = add(g, "AddGrain", "AddGrain1");
+    g.connect(src, grain, 0);
+    grain.setParam("size", Color{0, 2, 0, 0});
+    grain.setParam("intensity", Color{0.02, 0.02, 0, 0});
+    RenderContext ctx;
+    ctx.frame = 10;
+    const Image img = renderChecked(grain, ctx);  // the same however it's tiled
+    auto [meanR, devR] = meanAndDeviation(img, 0);
+    CHECK(std::fabs(meanR - 0.18) < 0.001 && std::fabs(devR - 0.02) < 0.001);  // intensity at mid-gray
+    auto [meanG, devG] = meanAndDeviation(img, 1);
+    CHECK(std::fabs(meanG - 0.72) < 0.002 && std::fabs(devG - 0.04) < 0.003);  // (0.72 / 0.18) ^ 0.5 = 2 times
+    CHECK(meanAndDeviation(img, 2).second < 1e-6 && meanAndDeviation(img, 3).second < 1e-6);  // no intensity; alpha
+    // The sizes asked for, measured back.
+    const GrainMeasure m = measureGrain(img, box);
+    CHECK(m.channels[0].size < 0.3 && std::fabs(m.channels[1].size - 2) < 0.2);
+    CHECK(std::fabs(m.channels[1].noise - 0.04) < 0.003 && std::fabs(m.channels[1].mean - 0.72) < 0.002);
+
+    // Response 0: the same grain at any brightness.
+    grain.setParam("response", 0.0);
+    CHECK(std::fabs(meanAndDeviation(renderChecked(grain, ctx), 1).second - 0.02) < 0.002);
+    grain.setParam("response", 0.5);
+
+    // New grain on every frame, the same on a frame's fractions, another with another seed.
+    auto pixel = [&](double frame) {
+        RenderContext c;
+        c.frame = frame;
+        return Engine().render(grain, c, {5, 5, 6, 6}).pixel(5, 5)[0];
+    };
+    CHECK(pixel(10) == img.pixel(5, 5)[0] && pixel(10.2) == pixel(10) && pixel(11) != pixel(10));
+    grain.setParam("seed", 3);
+    CHECK(pixel(10) != img.pixel(5, 5)[0]);
+    grain.setParam("seed", 0);
+
+    // Premultiplied: half covered, its color half of mid-gray, gets half the grain; uncovered, none.
+    auto& half = g.create<SourceNode>("Half", box, ChannelList{"R", "G", "B", "A"},
+                                      [](int x, int, int c) { return x < 48 ? (c == 3 ? 0.5f : 0.09f) : 0.0f; }, box);
+    g.connect(half, grain, 0);
+    const Image premult = renderChecked(grain, ctx);
+    Image left({0, 0, 48, 96}, premult.channels()), right({48, 0, 96, 96}, premult.channels());
+    for (int y = 0; y < 96; ++y)
+        for (int x = 0; x < 96; ++x)
+            for (int c = 0; c < 4; ++c) (x < 48 ? left : right).pixel(x, y)[c] = premult.pixel(x, y)[c];
+    CHECK(std::fabs(meanAndDeviation(left, 0).second - 0.01) < 0.001);
+    CHECK(meanAndDeviation(right, 0).second == 0 && meanAndDeviation(right, 0).first == 0);
+
+    grain.setParam("intensity", Color{-1, 0, 0, 0});
+    CHECK_THROWS(Engine().render(grain, ctx, box), "AddGrain1: intensity can't be negative");
+    CHECK_THROWS(measureGrain(img, {0, 0, 20, 96}), "at least 24 pixels each way, not 20x96");
+}
+
 int main() {
     try {
         testCrop();
@@ -1020,6 +1088,7 @@ int main() {
         testFindPattern();
         testTrackFrames();
         testTrackerMoves();
+        testAddGrain();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;
