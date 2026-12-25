@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <string>
+#include <vector>
 
 namespace puke {
 
@@ -14,6 +15,15 @@ thread_local const ParamMap* boundParams = nullptr;
 thread_local std::span<const ImageInfo* const> boundInputs;
 thread_local const CurveMap* boundCurves = nullptr;
 thread_local std::span<const InputAtFrame> boundOtherFrames;
+
+// Whether the node declares `key` as a Double parameter. A whole number given
+// for one (300 from JSON or Python, rather than 300.0) is stored as a double:
+// keys that are ints interpolate in whole steps, as an Int parameter's should.
+bool isDoubleParam(const Node& node, const std::string& key) {
+    for (const auto& spec : node.paramSpecs())
+        if (spec.name == key) return spec.kind == ParamSpec::Kind::Double;
+    return false;
+}
 }  // namespace
 
 ParamScope::ParamScope(const Node& node, const ParamMap& params, std::span<const ImageInfo* const> inputInfos,
@@ -78,6 +88,7 @@ Node::Node(std::string name) : name_(std::move(name)), id_(nextNodeId.fetch_add(
 const ParamMap& Node::params() const { return boundNode == this ? *boundParams : *params_; }
 
 void Node::setParam(const std::string& key, ParamValue value) {
+    if (const int* i = std::get_if<int>(&value); i && isDoubleParam(*this, key)) value = double(*i);
     if (animated(key)) setCurve(key, {});  // first: dropping a curve unsets the plain value too
     auto copy = std::make_shared<ParamMap>(*params_);
     (*copy)[key] = std::move(value);
@@ -98,6 +109,8 @@ const Curve* Node::curve(const std::string& key) const {
 }
 
 void Node::setCurve(const std::string& key, Curve curve) {
+    for (const auto& k : std::vector<Curve::Key>(curve.keys()))
+        if (const int* i = std::get_if<int>(&k.value); i && isDoubleParam(*this, key)) curve.setKey(k.frame, double(*i));
     auto copy = std::make_shared<CurveMap>(*curves_);
     if (curve.empty()) copy->erase(key);
     else (*copy)[key] = std::move(curve);
