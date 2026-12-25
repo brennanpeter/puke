@@ -141,6 +141,7 @@ bricks, and its edges should be as soft and as smeared as the wall's.
   grain").
 - **Light that changes** during the shot (clouds, a passing shadow):
   key MatchLight's multiply.
-- **Signs in perspective**: track the sign's four corners with one
+- **Signs in perspective**: track four points on the sign with one
   Tracker (`points` 4), and make a CornerPin from it (the viewer's
-  CornerPin button, or the assistant's `make_corner_pin`).
+  CornerPin button, or the assistant's `make_corner_pin`). See "Screen
+  replacement in perspective".

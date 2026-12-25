@@ -273,8 +273,11 @@ In planned order. Items further down are less settled.
   MCP tool (`make_corner_pin`) that make a CornerPin following four
   tracks; tracks drawn and dragged where they are on a stabilized or
   match-moved view of the Tracker.
-- A recipe replacing a sign or screen seen in perspective.
-- Then a planar tracker (a whole surface, not four points).
+- Done: a **screen replacement recipe** (a picture on a panel seen in
+  perspective, tracked by four tape markers and pinned with two
+  CornerPins). CornerPin now takes any four points on a surface, not
+  only a shape's corners (tape markers seldom make a neat shape).
+- Next: a planar tracker (a whole surface, not four points).
 
 ### 5. Lens distortion
 - STMap: moves pixels by a UV map, so distortion from Blender,

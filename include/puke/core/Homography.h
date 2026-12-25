@@ -17,19 +17,22 @@ namespace puke {
 // when the camera looks at it from a different place. Points where w is
 // zero or negative are on or behind the new view's horizon: they have no
 // place in it. fromQuads() scales the matrix so w is positive at its
-// `from` corners.
+// `from` points.
 struct Homography {
     std::array<double, 9> m{1, 0, 0, 0, 1, 0, 0, 0, 1};  // a b c / d e f / g h 1, row by row
 
     using Point = std::array<double, 2>;
     using Quad = std::array<Point, 4>;
 
-    // The homography taking each of `from` to the same corner of `to`;
-    // nullopt if either isn't a proper four-sided shape (three corners in a
-    // line, or two sides crossing).
+    // The homography taking each of `from` to the same point of `to`. The
+    // points needn't be a shape's corners (tracking markers anywhere on a
+    // surface will do), but no three of either may be in a line, and `to`
+    // must be `from` as a camera could see it: nullopt if the map would
+    // put any of them beyond the horizon (one point crossing a line through
+    // two others, or a shape's sides crossing).
     static std::optional<Homography> fromQuads(const Quad& from, const Quad& to) {
-        if (!convex(from) || !convex(to)) return std::nullopt;
-        // Eight equations in a..h, two per corner, solved by Gaussian elimination.
+        if (!general(from) || !general(to)) return std::nullopt;
+        // Eight equations in a..h, two per point, solved by Gaussian elimination.
         double A[8][9];
         for (int i = 0; i < 4; ++i) {
             const double x = from[i][0], y = from[i][1], u = to[i][0], v = to[i][1];
@@ -54,20 +57,21 @@ struct Homography {
         for (int i = 0; i < 8; ++i) H.m[i] = A[i][8] / A[i][i];
         H.m[8] = 1;
         if (H.m[6] * from[0][0] + H.m[7] * from[0][1] + 1 < 0)
-            for (double& v : H.m) v = -v;  // the same map, with w positive where the shape is
+            for (double& v : H.m) v = -v;  // the same map, with w positive where the points are
+        for (const auto& [x, y] : from)
+            if (H.m[6] * x + H.m[7] * y + H.m[8] <= 1e-9) return std::nullopt;  // some on each side of the horizon
         return H;
     }
 
-    // Whether the corners, in order, go round a shape with no corner
-    // turning the other way (and none in line with its neighbours).
-    static bool convex(const Quad& q) {
-        int sign = 0;
-        for (int i = 0; i < 4; ++i) {
-            const Point &a = q[i], &b = q[(i + 1) % 4], &c = q[(i + 2) % 4];
-            const double cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
-            const int s = cross > 1e-9 ? 1 : cross < -1e-9 ? -1 : 0;
-            if (s == 0 || (sign != 0 && s != sign)) return false;
-            sign = s;
+    // Whether no three of the four points are in a line.
+    static bool general(const Quad& q) {
+        for (int skip = 0; skip < 4; ++skip) {
+            const Point* p[3];
+            for (int i = 0, n = 0; i < 4; ++i)
+                if (i != skip) p[n++] = &q[i];
+            const Point &a = *p[0], &b = *p[1], &c = *p[2];
+            const double cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if (std::fabs(cross) <= 1e-9) return false;
         }
         return true;
     }

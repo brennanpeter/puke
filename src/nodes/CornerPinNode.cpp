@@ -52,8 +52,8 @@ std::pair<Homography, Homography> CornerPinNode::maps(double scale, const Box& f
     if (param<bool>("invert", false)) std::swap(from, to);
     const auto forward = Homography::fromQuads(from, to), back = Homography::fromQuads(to, from);
     if (!forward || !back)
-        throw Error(name() + ": the corners must make a four-sided shape, in order round it, with no three in "
-                             "a line and no sides crossing");
+        throw Error(name() + ": the corners can't be pinned: no three may be in a line, and the to corners must "
+                             "go round in the same order as the from corners, with no sides crossing");
     return {*forward, *back};
 }
 

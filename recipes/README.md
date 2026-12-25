@@ -19,13 +19,14 @@ checks.
 | [Retime and speed ramp](retime/recipe.md) | Slow motion, fast motion and ramps between them, blending or holding frames |
 | [Matching the plate's grain](grain-matching/recipe.md) | Clean elements grained like the footage, measured from the plate |
 | [Denoise and regrain](denoise-regrain/recipe.md) | Comp on a denoised plate, then put the plate's own grain back |
+| [Screen replacement in perspective](screen-replacement/recipe.md) | A picture pinned to a screen seen at an angle, tracked by four markers, with the plate's focus |
 
 ## The footage
 
 The examples use shots from [Tears of Steel](https://mango.blender.org),
 (CC) Blender Foundation | mango.blender.org, under the Creative Commons
 Attribution 3.0 license. They aren't in the repository (about 7 MB a
-frame, about 900 MB for all the recipes so far); download the frames
+frame, about 1.2 GB for all the recipes so far); download the frames
 the recipes use, into `recipes/footage/`:
 
 ```sh
