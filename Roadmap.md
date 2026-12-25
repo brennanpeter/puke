@@ -163,75 +163,130 @@ Key decisions:
   the assistant can only undo its own steps, can show nodes in the viewer,
   previews with the viewer's frame and display settings, and needs leave
   to discard unsaved changes.
+- [x] **GUI, fourth milestone**
+  - **OFX 1.5 Draw suite** (see above).
+  - The viewer caches the range's frames ahead in the background,
+    and an edit drops only the cached frames it changes (each is kept with
+    the engine's render key, `Engine::renderKey`).
+  - **OFX parameter interacts** (`ParamInteract`): a plugin's own
+    control for a parameter, in the properties panel instead of the usual
+    one. Drawn offscreen with OpenGL at the plugin's preferred size; pen,
+    key and focus events; values it sets are undoable edits, a drag's one
+    step.
+  - **cancelling mid-frame**. `RenderContext::cancel` stops a render
+    before its next node or tile (`puke::Cancelled`), and backs OFX's
+    `abort()` so plugins can stop sooner. The render dialog's Cancel stops
+    the frame it's on and writes nothing for it; a screen render cancels
+    the viewer's caching ahead instead of waiting behind it.
+- [x] **Keying and color**
+  Found by testing the MCP server on Tears of Steel shot 08_4a, a green
+  screen plate.
+  - **Keyer** and **Despill** nodes. Keyer: a color difference
+    matte against a screen color, the other two channels as a weighted
+    average or their max, gain, black and white clip, softness, and
+    premultiplied, unpremultiplied or matte output. Despill: green or
+    blue limited to the average or max of the other two, with the spill
+    removed available as a matte. A key that took 9 nodes takes 2.
+  - **picking a color from the viewer** into a Color parameter (the
+    Keyer's screen_color, a Grade's whitepoint): the Pick button by the
+    parameter, then click a pixel or drag a box for its average. Picks the
+    working-space values (before the display transform and exposure); the
+    parameter keeps its alpha. Each pick is an undo step.
+  - **Read's "auto" colorspace**. Float files go by their EXR
+    chromaticities (linear Rec.709, ACEScg or ACES2065-1); without them, the
+    project's float color space (Project Settings, `float_colorspace`),
+    linear Rec.709 by default, as Peter decided. The Read shows what auto
+    chose and why. Write's auto writes float files in the same space, so
+    files round-trip.
+  - **color tags in EXRs**. Write tags the EXRs it writes with their
+    color space's chromaticities (linear spaces only), so other software and
+    Read's auto read them in the right space. Read also knows Linear P3-D65
+    and Linear Rec.2020, when the OCIO config has them. The MCP server's
+    `image_info` says what a Read's auto chose.
+- [x] **Tracking**
+  - **Tracker** node (one point, translation). `trackFrames()`
+    follows a pattern from the first frame by zero-mean normalized
+    cross-correlation of brightness, to a fraction of a pixel, and stops
+    where the match falls below `min_score`; the node keys `track` and can
+    stabilize its input or match-move it relative to a reference frame.
+    Python (`Node.track`) and the MCP server's `track` tool run it.
+  - Tracking in puke_gui. The selected Tracker's track and its
+    pattern and search squares are drawn in the viewer, to drag and resize;
+    the viewer's Track buttons track forwards or backwards on a thread of
+    their own, with Stop, keying the result as one undo step. A new Tracker
+    starts on the current frame, at the middle of its input.
 
 ## Next
 
+Where puke is going: a compositor that junior artists can take hard shots
+on with, and learn new kinds of effects in, with an assistant that knows
+compositing working beside them (the MCP server, live in puke_gui). Hence
+a recipe book first, then the nodes recipes for real shots need.
+
 In planned order. Items further down are less settled.
 
-### 1. GUI, fourth milestone
-- Done: **OFX 1.5 Draw suite** (see above).
-- Done: the viewer caches the range's frames ahead in the background,
-  and an edit drops only the cached frames it changes (each is kept with
-  the engine's render key, `Engine::renderKey`).
-- Done: **OFX parameter interacts** (`ParamInteract`): a plugin's own
-  control for a parameter, in the properties panel instead of the usual
-  one. Drawn offscreen with OpenGL at the plugin's preferred size; pen,
-  key and focus events; values it sets are undoable edits, a drag's one
-  step.
-- Done: **cancelling mid-frame**. `RenderContext::cancel` stops a render
-  before its next node or tile (`puke::Cancelled`), and backs OFX's
-  `abort()` so plugins can stop sooner. The render dialog's Cancel stops
-  the frame it's on and writes nothing for it; a screen render cancels
-  the viewer's caching ahead instead of waiting behind it.
+### 1. Recipe book
+- How to make an effect, read by both the artist (in puke's docs) and the
+  assistant (through the MCP server, as resources or a tool), from the
+  same files. Each recipe: what the effect is, the node graph, why each
+  node is there, common mistakes, and how to check the result (with
+  numbers the assistant can measure: `view`, `pixel_stats`).
+- Each recipe comes with a working example comp on open footage (Tears
+  of Steel, CC-BY), which CI loads, renders and checks, so a recipe
+  can't quietly break when a node changes.
+- First recipes, with today's nodes: green screen key and despill, glow,
+  a patch match-moved with the Tracker, motion blur on an animated
+  element, a retime. What they lack sets the order below.
 
-### 2. Keying and color
-Found by testing the MCP server on Tears of Steel shot 08_4a, a green
-screen plate.
-- Done: **Keyer** and **Despill** nodes. Keyer: a color difference
-  matte against a screen color, the other two channels as a weighted
-  average or their max, gain, black and white clip, softness, and
-  premultiplied, unpremultiplied or matte output. Despill: green or
-  blue limited to the average or max of the other two, with the spill
-  removed available as a matte. A key that took 9 nodes takes 2.
-- Done: **picking a color from the viewer** into a Color parameter (the
-  Keyer's screen_color, a Grade's whitepoint): the Pick button by the
-  parameter, then click a pixel or drag a box for its average. Picks the
-  working-space values (before the display transform and exposure); the
-  parameter keeps its alpha. Each pick is an undo step.
-- Done: **Read's "auto" colorspace**. Float files go by their EXR
-  chromaticities (linear Rec.709, ACEScg or ACES2065-1); without them, the
-  project's float color space (Project Settings, `float_colorspace`),
-  linear Rec.709 by default, as Peter decided. The Read shows what auto
-  chose and why. Write's auto writes float files in the same space, so
-  files round-trip.
-- Done: **color tags in EXRs**. Write tags the EXRs it writes with their
-  color space's chromaticities (linear spaces only), so other software and
-  Read's auto read them in the right space. Read also knows Linear P3-D65
-  and Linear Rec.2020, when the OCIO config has them. The MCP server's
-  `image_info` says what a Read's auto chose.
+### 2. Packaging
+- Install rules, and a pip-installable Python module, then downloadable
+  builds: junior artists won't build from source.
 
-### 3. Tracking
-- Done: **Tracker** node (one point, translation). `trackFrames()`
-  follows a pattern from the first frame by zero-mean normalized
-  cross-correlation of brightness, to a fraction of a pixel, and stops
-  where the match falls below `min_score`; the node keys `track` and can
-  stabilize its input or match-move it relative to a reference frame.
-  Python (`Node.track`) and the MCP server's `track` tool run it.
-- Done: tracking in puke_gui. The selected Tracker's track and its
-  pattern and search squares are drawn in the viewer, to drag and resize;
-  the viewer's Track buttons track forwards or backwards on a thread of
-  their own, with Stop, keying the result as one undo step. A new Tracker
-  starts on the current frame, at the middle of its input.
-- Then, as needed: two or more points for rotation and scale; a pattern
-  that updates as it goes (for features that change), with drift.
+### 3. Grain
+- AddGrain: procedural grain, size and intensity per channel, responding
+  to brightness, film or digital.
+- Grain matching: measure a flat patch of the plate and set AddGrain to
+  match (a good job for the assistant).
+- Denoise (median, temporal for locked-off plates) and regrain: the
+  plate's own grain (plate minus denoised) put back over the comp, so CG
+  elements look filmed in camera.
+
+### 4. Tracker v2 and corner pinning
+- Two or more points for rotation and scale; four points driving a
+  CornerPin node, for sign and screen replacement. A pattern that updates
+  as it goes, with drift. Then a planar tracker (a whole surface).
+- Fix the viewer drawing the track in the input's space on a stabilized
+  or match-moved view (Known gaps).
+
+### 5. Lens distortion
+- STMap: moves pixels by a UV map, so distortion from Blender,
+  3DEqualizer and others can be used as it is.
+- LensDistortion: the standard radial model, distort and undistort, with
+  overscan.
+
+### 6. Camera import and cards
+- A Camera node read from a simple text export (Nuke's `.chan`, or a
+  small Blender script we ship): Blender does the 3D tracking rather than
+  puke having its own solver.
+- Card: an image on a plane in 3D, rendered through the camera, for set
+  extensions, sky replacement and signs on flat surfaces. Geometry and
+  projection onto it later.
+
+### 7. Optical flow
+- Dense motion vectors between frames, with OpenCV (DIS optical flow;
+  agreed as a dependency for this). Gives SmartVector-style warping
+  (paint or a texture on one frame following tattoos, flags, fabric),
+  retiming that follows motion instead of dissolving, and vector motion
+  blur.
+
+### Also, smaller
+- Cancelling `puke_render` and Python renders; built-in nodes checking
+  for cancel within a tile.
+- A keyboard shortcuts editor.
 
 ### Later
-- Camera tracker: solve a moving camera from a plate (2D feature
-  tracks, then a 3D camera solve), so elements comped over a plate can
-  follow its camera move. Builds on the Tracker.
 - Motion blur built into Transform and Roto, rendering the input once
-  rather than at every sample. Optical-flow retiming (frames in between
-  that follow motion, rather than dissolving).
+  rather than at every sample.
 - Roto: per-point feather, motion blur, open strokes (paint).
 - Deep compositing.
 - GPU backend behind the existing pixel-math interface.
@@ -240,9 +295,13 @@ screen plate.
   settings already). Pixel aspect ratio in formats (square pixels only
   now).
 - Nodes written in Python (needs GIL handling around compute()).
-- Install rules and a pip-installable package for the Python module.
+- puke's own camera solver, if importing Blender's turns out not to be
+  enough.
 - Look at Natron (open source, OFX-based, modeled on Nuke) for ideas and
   pitfalls.
+
+Not planned: a shot list in puke (a spreadsheet does it, and the
+assistant can work from one).
 
 ## Known gaps
 
