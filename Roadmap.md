@@ -236,11 +236,13 @@ In planned order. Items further down are less settled.
   can't quietly break when a node changes.
 - Started: the format (`recipes/README.md`), `list_recipes` and
   `read_recipe` in the MCP server, the `recipes` test, footage
-  downloaded per recipe (`recipes/get_footage.py`), and the first
-  recipe, green screen key and despill.
-- Next recipes, with today's nodes: glow, a patch match-moved with the
-  Tracker, motion blur on an animated element, a retime. What they lack
-  sets the order below.
+  downloaded per recipe (`recipes/get_footage.py`), and five recipes:
+  green screen key and despill, glow, sign replacement with a tracked
+  patch, motion blur on an animated element, retime and speed ramp.
+- What they showed is missing: grain (every recipe that adds a clean
+  element), a corner pin (signs in perspective), optical flow (retimes
+  without ghosting), a light wrap and an erode for keys. More recipes
+  as those nodes land.
 - Recipes in puke_gui itself (a Help menu that shows them), rather than
   only on GitHub.
 
