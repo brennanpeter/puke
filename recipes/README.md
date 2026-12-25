@@ -15,6 +15,7 @@ checks.
 | [Green screen key and despill](green-screen-key/recipe.md) | An actor off a green screen and over a new background, keeping hair detail and losing the spill |
 | [Glow](glow/recipe.md) | Bright lights blooming into the air around them |
 | [Sign replacement with a tracked patch](sign-replacement/recipe.md) | A new sign stuck to a wall in a moving shot, with the plate's light, focus and motion blur |
+| [Motion blur on an animated element](motion-blur/recipe.md) | An element animated in the comp, smeared along its path like everything the camera filmed |
 
 ## The footage
 
