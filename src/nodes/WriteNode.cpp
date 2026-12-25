@@ -54,8 +54,17 @@ std::string WriteNode::execute(Engine& engine, const Snapshot& snapshot, const R
     const ImageInfo info = engine.info(snapshot, ctx);
     if (info.channels.empty()) throw Error(name() + ": input has no channels");
 
-    // Formats can't store an empty image; write a single black pixel instead.
-    Box window = info.dataWindow;
+    // Choose the format plugin from the final path's extension, but write
+    // to a temporary name and rename once the file is complete.
+    auto out = OIIO::ImageOutput::create(path);
+    if (!out) throw Error(name() + ": no writer for '" + path + "': " + OIIO::geterror());
+
+    // Formats without data windows (PNG, JPEG) get the display window, as
+    // the frame starting at 0,0: overscan is cropped, black fills the rest.
+    // Others get the data window, or a single black pixel for an empty
+    // image, which formats can't store.
+    const bool hasDataWindows = out->supports("origin");
+    Box window = hasDataWindows ? info.dataWindow : info.displayWindow;
     if (window.empty())
         window = {info.displayWindow.x0, info.displayWindow.y0, info.displayWindow.x0 + 1,
                   info.displayWindow.y0 + 1};
@@ -65,19 +74,19 @@ std::string WriteNode::execute(Engine& engine, const Snapshot& snapshot, const R
 
     OIIO::ImageSpec spec(window.width(), window.height(), img.numChannels(),
                          parseDataType(name(), param<std::string>("datatype", "half")));
-    spec.x = window.x0;
-    spec.y = window.y0;
-    spec.full_x = info.displayWindow.x0;
-    spec.full_y = info.displayWindow.y0;
-    spec.full_width = info.displayWindow.width();
-    spec.full_height = info.displayWindow.height();
+    if (hasDataWindows) {
+        spec.x = window.x0;
+        spec.y = window.y0;
+        spec.full_x = info.displayWindow.x0;
+        spec.full_y = info.displayWindow.y0;
+        spec.full_width = info.displayWindow.width();
+        spec.full_height = info.displayWindow.height();
+    }
     spec.channelnames.assign(img.channels().begin(), img.channels().end());
     spec.alpha_channel = alphaIndex(img.channels());
     if (hasParam("compression")) spec.attribute("compression", param<std::string>("compression"));
     spec.attribute("Software", "puke");
 
-    // Choose the format plugin from the final path's extension, but write
-    // to a temporary name and rename once the file is complete.
     const fs::path finalPath(path);
     if (finalPath.has_parent_path()) {
         std::error_code ec;
@@ -85,14 +94,6 @@ std::string WriteNode::execute(Engine& engine, const Snapshot& snapshot, const R
         if (ec) throw Error(name() + ": cannot create directory for '" + path + "': " + ec.message());
     }
     const std::string tmpPath = path + ".partial";
-
-    auto out = OIIO::ImageOutput::create(path);
-    if (!out) throw Error(name() + ": no writer for '" + path + "': " + OIIO::geterror());
-
-    if (!out->supports("origin") && (window.x0 != 0 || window.y0 != 0)) {
-        // TODO: pad or crop to the display window for formats without data windows (PNG, JPEG).
-        throw Error(name() + ": format of '" + path + "' cannot store an offset data window");
-    }
 
     // Out of the working space. "auto" goes by the data type the format
     // actually stores, which may differ from the one asked for; float files

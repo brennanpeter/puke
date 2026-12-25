@@ -41,7 +41,8 @@ Key decisions:
   (`####`, `%04d`, `@@@`).
 - [x] **Read and Write nodes** (OpenImageIO): overscan, out-of-range frame
   modes, float/half/uint8/uint16 output, compression, atomic writes
-  via `.partial` files.
+  via `.partial` files; PNG and JPEG (no data windows) get the display
+  window, overscan cropped.
 - [x] **Evaluation engine**: plan, info, region and compute passes; shared
   inputs computed once; images freed as soon as they're no longer needed.
 - [x] **Grade, Merge, Transform nodes**, with golden-image tests.
@@ -249,8 +250,6 @@ Smaller items already marked in the code:
   between bands), so with as many threads as bands every band still
   opens its file (`ReadNode.cpp`).
 - **Read**: deep images aren't supported yet (`ReadNode.cpp`).
-- **Write**: an offset data window can't be written to PNG or JPEG; should
-  pad or crop to the display window (`WriteNode.cpp`).
 - **Transform**: downscaling by more than about 2× aliases, because the
   filter doesn't widen (`TransformNode.h`).
 - **Blur**: a gaussian is an exact convolution, so its cost grows with
