@@ -44,6 +44,20 @@ std::vector<float> BlurNode::kernel(double size) const {
 }
 
 namespace {
+// How much of pixel k (covering k-0.5..k+0.5) is inside -size/2..size/2 is
+// a box's weight there; the end pixels, at +-reach, can be partly inside.
+int boxReach(double size) { return static_cast<int>(std::ceil(size / 2 - 0.5)); }
+double boxEndWeight(double size) { return size / 2 - boxReach(size) + 0.5; }
+}  // namespace
+
+BlurNode::Step BlurNode::step(double size) const {
+    if (param<std::string>("filter", "gaussian") == "box" && size > 1) return {{}, size, boxReach(size)};
+    std::vector<float> taps = kernel(size);
+    const int reach = static_cast<int>(taps.size() / 2);
+    return {std::move(taps), 0, reach};
+}
+
+namespace {
 Box grown(const Box& b, int rx, int ry) { return b.empty() ? b : Box{b.x0 - rx, b.y0 - ry, b.x1 + rx, b.y1 + ry}; }
 
 // out[i] += w * in[i] for a row of floats: plain loops the compiler
@@ -106,40 +120,127 @@ Image blurDown(const Image& src, const Box& box, const std::vector<float>& k) {
     }
     return out;
 }
+
+// Sliding sums give slightly different roundings depending on where they
+// start, but tiles must match a whole-frame render exactly. So a sum always
+// starts afresh at a multiple of kBlock pixels (from 0, not from the
+// region), however the region is tiled, and the input is asked for from
+// there (stepInput): each pixel's value then depends only on where it is.
+// 64, the engine's tile size, so a tile's own sums start where it does.
+constexpr int kBlock = 64;
+int blockStart(int x) { return (x >= 0 ? x : x - kBlock + 1) / kBlock * kBlock; }
+
+// A box blur across, of `size` pixels: a sliding sum over each row (in
+// double, so it doesn't drift), padded with zeros as in blurAcross.
+Image boxAcross(const Image& src, const Box& box, double size) {
+    const int r = boxReach(size);
+    const float inner = static_cast<float>(1 / size), end = static_cast<float>(boxEndWeight(size) / size);
+    const int n = src.numChannels();
+    Image out(box, src.channels());
+    const int x0 = blockStart(box.x0) - r;  // the buffer's first pixel
+    std::vector<float> row(static_cast<std::size_t>(box.x1 + r - x0) * n);
+    std::vector<double> sum(n);
+    auto at = [&](int x, int c) { return row[static_cast<std::size_t>(x - x0) * n + c]; };
+    for (int y = box.y0; y < box.y1; ++y) {
+        if (y < src.region().y0 || y >= src.region().y1) continue;  // zero
+        std::fill(row.begin(), row.end(), 0.0f);
+        const int from = std::max(x0, src.region().x0), to = std::min(box.x1 + r, src.region().x1);
+        if (from >= to) continue;
+        std::copy_n(src.pixel(from, y), static_cast<std::size_t>(to - from) * n,
+                    row.data() + static_cast<std::size_t>(from - x0) * n);
+        for (int b = blockStart(box.x0); b < box.x1; b += kBlock) {
+            // `sum` holds the inner pixels (all but the two ends) around x.
+            std::fill(sum.begin(), sum.end(), 0.0);
+            for (int x = b - r + 1; x < b + r; ++x)
+                for (int c = 0; c < n; ++c) sum[c] += at(x, c);
+            for (int x = b; x < std::min(b + kBlock, box.x1); ++x) {
+                if (x >= box.x0) {
+                    float* o = out.pixel(x, y);
+                    for (int c = 0; c < n; ++c)
+                        o[c] = inner * static_cast<float>(sum[c]) + end * (at(x - r, c) + at(x + r, c));
+                }
+                for (int c = 0; c < n; ++c) sum[c] += at(x + r, c) - at(x - r + 1, c);
+            }
+        }
+    }
+    return out;
+}
+
+// The same, down: a running sum of whole rows. Rows src doesn't have are
+// zero, and are skipped.
+Image boxDown(const Image& src, const Box& box, double size) {
+    const int r = boxReach(size);
+    const float inner = static_cast<float>(1 / size), end = static_cast<float>(boxEndWeight(size) / size);
+    const int n = src.numChannels();
+    Image out(box, src.channels());
+    const Box& sr = src.region();
+    const int from = std::max(box.x0, sr.x0), to = std::min(box.x1, sr.x1);  // columns src has
+    if (from >= to) return out;
+    const std::size_t width = static_cast<std::size_t>(to - from) * n;
+    auto rowAt = [&](int y) -> const float* { return y >= sr.y0 && y < sr.y1 ? src.pixel(from, y) : nullptr; };
+    std::vector<double> sum(width);  // the inner rows around row y
+    for (int b = blockStart(box.y0); b < box.y1; b += kBlock) {
+        std::fill(sum.begin(), sum.end(), 0.0);
+        for (int y = b - r + 1; y < b + r; ++y)
+            if (const float* in = rowAt(y))
+                for (std::size_t i = 0; i < width; ++i) sum[i] += in[i];
+        for (int y = b; y < std::min(b + kBlock, box.y1); ++y) {
+            const float *above = rowAt(y - r), *below = rowAt(y + r);
+            if (y >= box.y0) {
+                float* o = out.pixel(from, y);
+                for (std::size_t i = 0; i < width; ++i) o[i] = inner * static_cast<float>(sum[i]);
+                if (above) addScaled(o, above, end, width);
+                if (below) addScaled(o, below, end, width);
+            }
+            if (below)
+                for (std::size_t i = 0; i < width; ++i) sum[i] += below[i];
+            if (const float* leaving = rowAt(y - r + 1))
+                for (std::size_t i = 0; i < width; ++i) sum[i] -= leaving[i];
+        }
+    }
+    return out;
+}
+
+// What a step needs of its input to give `out` along its axis: its reach
+// either side, and for a box, from where its first sum starts.
+Box stepInput(const Box& out, const BlurNode::Step& step, bool across) {
+    if (out.empty()) return out;
+    const int r = step.reach;
+    auto first = [&](int v) { return step.box > 1 ? blockStart(v) : v; };
+    if (across) return {first(out.x0) - r, out.y0, out.x1 + r, out.y1};
+    return {out.x0, first(out.y0) - r, out.x1, out.y1 + r};
+}
+
+Image blurAlong(const Image& src, const Box& box, const BlurNode::Step& step, bool across) {
+    if (step.box > 1) return across ? boxAcross(src, box, step.box) : boxDown(src, box, step.box);
+    return across ? blurAcross(src, box, step.taps) : blurDown(src, box, step.taps);
+}
 }  // namespace
 
 ImageInfo BlurNode::computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const {
     ImageInfo info = *inputs[0];
     const Vec2 s = size(ctx.scale);
-    const int rx = static_cast<int>(kernel(s[0]).size() / 2), ry = static_cast<int>(kernel(s[1]).size() / 2);
-    info.dataWindow = grown(info.dataWindow, rx, ry);
+    info.dataWindow = grown(info.dataWindow, step(s[0]).reach, step(s[1]).reach);
     return info;
 }
 
 Box BlurNode::inputRegion(const RenderContext& ctx, int, const Box& outputRegion) const {
     const Vec2 s = size(ctx.scale);
-    return grown(outputRegion, static_cast<int>(kernel(s[0]).size() / 2), static_cast<int>(kernel(s[1]).size() / 2));
+    return stepInput(stepInput(outputRegion, step(s[0]), true), step(s[1]), false);
 }
 
 Image BlurNode::compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const {
     const Image& src = *inputs[0];
     const Vec2 s = size(ctx.scale);
-    const std::vector<float> kx = kernel(s[0]), ky = kernel(s[1]);
-    const int rx = static_cast<int>(kx.size() / 2), ry = static_cast<int>(ky.size() / 2);
+    const Step sx = step(s[0]), sy = step(s[1]);
 
     // Blurring one way only (or not at all) is one pass, straight from the
-    // input.
-    if (rx == 0) return blurDown(src, region, ky);
-    if (ry == 0) return blurAcross(src, region, kx);
-    // The first pass covers the rows (or columns) the second pass reaches
-    // past the region, so run the narrower kernel first: the extra work then
-    // goes through the cheaper pass.
-    if (rx <= ry) {
-        const Image across = blurAcross(src, {region.x0, region.y0 - ry, region.x1, region.y1 + ry}, kx);
-        return blurDown(across, region, ky);
-    }
-    const Image down = blurDown(src, {region.x0 - rx, region.y0, region.x1 + rx, region.y1}, ky);
-    return blurAcross(down, region, kx);
+    // input. Otherwise down first: tiles are bands of whole rows, and the
+    // first pass covers what the second reaches past the band, which is
+    // some columns rather than many rows.
+    if (sx.reach == 0) return blurAlong(src, region, sy, false);
+    if (sy.reach == 0) return blurAlong(src, region, sx, true);
+    return blurAlong(blurAlong(src, stepInput(region, sx, true), sy, false), region, sx, true);
 }
 
 }  // namespace puke

@@ -253,10 +253,11 @@ Smaller items already marked in the code:
   pad or crop to the display window (`WriteNode.cpp`).
 - **Transform**: downscaling by more than about 2× aliases, because the
   filter doesn't widen (`TransformNode.h`).
-- **Blur**: exact convolution, so its cost still grows with the size: a
-  400-pixel blur of a 2K frame takes about 150 ms one way, 800 ms both.
-  An approximation (repeated box blurs, or blurring a scaled-down copy)
-  would make big blurs cheap, at the cost of exactness (`BlurNode.cpp`).
+- **Blur**: a gaussian is an exact convolution, so its cost grows with
+  the size: on the Tears of Steel plate, 400 pixels both ways takes about
+  100 ms, 800 pixels 230 ms (a box blur is a sliding sum: 35 ms at 400).
+  Three box blurs approximate a gaussian, but were no faster at these
+  sizes in tiles; blurring a scaled-down copy might be (`BlurNode.cpp`).
 - **Memory**: the engine reuses its own whole-frame buffers between nodes
   and renders, but every render hands its caller a new image.
   Crop and Transform still read through bounds-checked `Image::at()`.
