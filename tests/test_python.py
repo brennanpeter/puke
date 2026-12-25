@@ -525,6 +525,11 @@ class ProjectTests(TempDirTest):
         self.assertFalse(n.animated("gamma"))
         self.assertEqual(n["gamma"], 2.0)
         self.assertEqual(n.keys("gamma"), [])
+        # Whole numbers for a float parameter interpolate between them.
+        r = g.create("Retime", mode="frame")
+        r.set_key("frame", 300, 300, "linear")
+        r.set_key("frame", 302, 301)
+        self.assertEqual(r.value_at("frame", 301), 300.5)
 
     def test_track(self):
         # A soft disc moving 2 pixels right and 1 down a frame.

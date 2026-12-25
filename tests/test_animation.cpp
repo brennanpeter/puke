@@ -165,6 +165,36 @@ static void testNodes() {
     CHECK(!grade.animated("multiply") && !grade.valueAt("multiply", 6));
 }
 
+// Whole numbers for a Double parameter (from JSON or Python: 10, not 10.0)
+// are stored as doubles, so their keys interpolate between whole numbers.
+static void testWholeNumbers() {
+    Graph g;
+    Node& t = g.add(createNode("Transform", "Transform1"));
+    Curve c;
+    c.setKey(1, 0, Interp::Linear);
+    c.setKey(11, 10, Interp::Linear);
+    t.setCurve("rotate", c);
+    CHECK(std::holds_alternative<double>(t.curve("rotate")->keys()[0].value));
+    CHECK(t.curve("rotate")->keys()[0].interp == Interp::Linear);
+    CHECK(num(*t.valueAt("rotate", 1.5)) == 0.5);
+    t.setParam("rotate", 3);
+    CHECK(std::holds_alternative<double>(t.params().at("rotate")));
+
+    // Int parameters keep their whole steps; parameters a node doesn't declare are left alone.
+    Node& tracker = g.add(createNode("Tracker", "Tracker1"));
+    tracker.setCurve("pattern_size", c);
+    CHECK(std::holds_alternative<int>(tracker.curve("pattern_size")->keys()[0].value));
+    t.setParam("not_a_param", 3);
+    CHECK(std::holds_alternative<int>(t.params().at("not_a_param")));
+
+    // From a project file.
+    const Graph loaded = projectFromJson(
+        R"({"format": "puke", "version": 1, "nodes": [{"name": "R", "type": "Retime",
+            "params": {"mode": "frame", "frame": {"curve": [[300, 300, "linear"], [302, 301]]}}}]})",
+        "p");
+    CHECK(num(*loaded.find("R")->valueAt("frame", 301)) == 300.5);
+}
+
 static void testRendering() {
     Graph g;
     auto& src = g.create<SourceNode>("Src", Box{0, 0, 4, 4}, ChannelList{"R", "G", "B", "A"},
@@ -250,6 +280,7 @@ int main() {
         testSlopesAndMoves();
         testShapes();
         testNodes();
+        testWholeNumbers();
         testRendering();
         testProjects();
     } catch (const std::exception& e) {
