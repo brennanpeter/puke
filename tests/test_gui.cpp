@@ -1140,6 +1140,43 @@ int main(int argc, char** argv) {
             undo.redo();
             CHECK(tracker.curve("track")->keys().size() == 9);
 
+            // Drawn, and dragged, where the track is in a stabilized view of
+            // the Tracker itself: on frame 1009 the disc (and its track) is
+            // back where it was on frame 1001.
+            doc.setParam(tracker, "mode", std::string("stabilize"));
+            doc.setFrame(1009);
+            CHECK(waitFor([&] { return !viewer.busy(); }));
+            canvas->grab();
+            steps = undo.index();
+            const puke::Vec2 before = std::get<puke::Vec2>(*tracker.valueAt("track", 1009));
+            dragTo({40.5, 30.5}, {42.5, 30.5});  // where the view shows it, not (56, 38)
+            const puke::Vec2 after = std::get<puke::Vec2>(*tracker.valueAt("track", 1009));
+            CHECK(undo.index() == steps + 1 && std::fabs(after[0] - before[0] - 2) < 1e-6 && after[1] == before[1]);
+            undo.undo();
+            doc.setParam(tracker, "mode", std::string("none"));
+
+            // Four points: the CornerPin button makes a CornerPin that follows
+            // them, as one undo step. A new Tracker's extra points make a
+            // square with the first.
+            auto* pinButton = find<QToolButton>(viewer, "trackCornerPin");
+            CHECK(pinButton && pinButton->isHidden());
+            const puke::Vec2 p3 = tracker.param<puke::Vec2>("track3", {});
+            CHECK(p3[0] > f.x0 && p3[1] > (f.y0 + f.y1) / 2.0);
+            doc.setParam(tracker, "points", 4);
+            CHECK(!pinButton->isHidden());
+            canvas->grab();  // all four points
+            steps = undo.index();
+            pinButton->click();
+            puke::Node* pin = doc.graph().find("CornerPin1");
+            CHECK(pin && undo.index() == steps + 1 && pin->animated("to1") && !pin->animated("to2"));
+            CHECK((pin->param<puke::Vec2>("from1", {}) == std::get<puke::Vec2>(*tracker.valueAt("track", 1001))));
+            CHECK(status->text().startsWith("Made CornerPin1"));
+            undo.undo();
+            CHECK(!doc.graph().find("CornerPin1"));
+            doc.setParam(tracker, "points", 1);
+            CHECK(pinButton->isHidden());
+            doc.setSelected(&tracker);
+
             // Backwards from the last frame, to the first; at the first frame
             // there's nowhere to go.
             back->click();

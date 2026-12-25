@@ -12,6 +12,7 @@
 #include "puke/engine/Engine.h"
 #include "puke/nodes/ReadNode.h"
 #include "puke/nodes/Registry.h"
+#include "puke/nodes/TrackerNode.h"
 #include "puke/project/Project.h"
 
 namespace pukegui {
@@ -336,6 +337,20 @@ void Document::rawSetSettings(const puke::ProjectSettings& settings) {
 
 // --- edits
 
+namespace {
+
+// A new Tracker's points after the first (used once `points` is raised):
+// a square with the first (in the middle of the frame `f`) as its top
+// left, in corner-pin order (top right, bottom right, bottom left).
+void placeExtraTracks(puke::Node& tracker, const puke::Box& f) {
+    const double x = (f.x0 + f.x1) / 2.0, y = (f.y0 + f.y1) / 2.0, d = std::min(f.width(), f.height()) / 5.0;
+    tracker.setParam("track2", puke::Vec2{x + d, y});
+    tracker.setParam("track3", puke::Vec2{x + d, y + d});
+    tracker.setParam("track4", puke::Vec2{x, y + d});
+}
+
+}  // namespace
+
 puke::Node& Document::createNode(const std::string& type, QPointF position, puke::Node* upstream) {
     // Made and checked before anything is recorded: a failure leaves no step.
     std::shared_ptr<puke::Node> node(puke::createNode(type, freeName(type)));
@@ -347,6 +362,7 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
         node->setParam("reference_frame", frame_);
         const puke::Box f = settings().format.box();
         node->setParam("track", puke::Vec2{(f.x0 + f.x1) / 2.0, (f.y0 + f.y1) / 2.0});
+        placeExtraTracks(*node, f);
     }
     std::vector<Connection> conns;
     if (upstream && node->maxInputs() > 0) {
@@ -362,6 +378,7 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
                 if (type == "Transform" || type == "Tracker") {
                     node->setParam(type == "Transform" ? "center" : "track",
                                    puke::Vec2{(f.x0 + f.x1) / 2.0, (f.y0 + f.y1) / 2.0});
+                    if (type == "Tracker") placeExtraTracks(*node, f);
                 } else if (type == "CornerPin") {
                     const puke::Vec2 corners[4] = {{double(f.x0), double(f.y0)}, {double(f.x1), double(f.y0)},
                                                    {double(f.x1), double(f.y1)}, {double(f.x0), double(f.y1)}};
@@ -379,6 +396,22 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
     puke::Node& ref = *node;
     undo_.push(new AddNodes(*this, "Create " + QString::fromStdString(ref.name()), {node}, std::move(conns)));
     return ref;
+}
+
+puke::Node& Document::cornerPinFromTracker(const puke::TrackerNode& tracker) {
+    const puke::CornerPinKeys keys = puke::cornerPinFromTracker(tracker);
+    const auto& at = tracker.position();
+    const QString text = "Make CornerPin from " + QString::fromStdString(tracker.name());
+    beginEdit(text);
+    puke::Node& pin = createNode("CornerPin", at ? QPointF((*at)[0] + 150, (*at)[1]) : QPointF(0, 0));
+    for (int i = 0; i < 4; ++i) {
+        const std::string n = std::to_string(i + 1);
+        setParam(pin, "from" + n, keys.from[i]);
+        if (tracker.animated(puke::TrackerNode::trackParam(i))) editCurve(pin, "to" + n, keys.to[i], text);
+        else setParam(pin, "to" + n, keys.from[i]);
+    }
+    endEdit();
+    return pin;
 }
 
 void Document::connectNodes(puke::Node& source, puke::Node& target, int input) {

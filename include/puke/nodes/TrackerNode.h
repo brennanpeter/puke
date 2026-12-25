@@ -1,45 +1,66 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "puke/core/Affine.h"
 #include "puke/engine/Snapshot.h"
+#include "puke/graph/Curve.h"
 #include "puke/graph/Graph.h"
 #include "puke/graph/Node.h"
 
 namespace puke {
 
-// Follows one feature of its input through time, and can move the input by
-// the track: to hold the feature still (stabilize) or to make something
-// else follow it (match-move).
+// Follows up to four features of its input through time, and can move the
+// input by them: to hold them still (stabilize) or to make something else
+// follow them (match-move).
 //
-// The track itself is the `track` parameter: the feature's position, keyed
-// on every frame tracked. trackFrames() works it out; puke_gui, Python
-// (Node.track) and the MCP server's `track` tool run it and key the result.
+// Each track is a parameter: the feature's position, keyed on every frame
+// tracked. trackFrames() works them out; puke_gui, Python (Node.track) and
+// the MCP server's `track` tool run it and key the result. With four
+// points, cornerPinFromTracker() gives a CornerPin that follows them.
 //
 // Parameters:
-//   track            (vec2, 0 0)        the feature's position, in pixels
-//   pattern_size     (int, 25)          width of the square around it that's
+//   points           (int, 1)           how many features are tracked (1 to 4)
+//   track            (vec2, 0 0)        the first feature's position, in pixels
+//   track2 .. track4 (vec2, 0 0)        the others'. For a corner pin, the
+//                                       four go round the surface: top left,
+//                                       top right, bottom right, bottom left
+//   pattern_size     (int, 25)          width of the square around each that's
 //                                       looked for on other frames
 //   search_size      (int, 75)          width of the square around where it's
 //                                       expected that's searched
-//   min_score        (double, 0.8)      tracking stops on a frame whose best
-//                                       match is worse than this (1: perfect)
+//   min_score        (double, 0.8)      tracking stops on a frame where a
+//                                       feature's best match is worse than
+//                                       this (1: perfect)
+//   pattern          (choice, "first frame")  what's looked for: the pattern
+//                                       on the frame tracking starts from (it
+//                                       can't drift, but loses features that
+//                                       turn, grow or change), or on "every
+//                                       frame", the one before (follows
+//                                       changes, but drifts a little a frame)
 //   mode             (choice, none)     none: the input as it is;
-//                                       stabilize: moved so the feature stays
-//                                       where it is on the reference frame;
-//                                       match-move: moved as the feature moves
-//                                       from there
+//                                       stabilize: moved so the features stay
+//                                       where they are on the reference frame;
+//                                       match-move: moved as they move from there
+//   transform        (choice, "translate")  how the input is moved: by the
+//                                       features' average movement, or
+//                                       "rotate and scale" too (two or more
+//                                       points), the best fit to them all
 //   reference_frame  (int, 1)           the frame where the input isn't moved.
 //                                       puke_gui sets it to the current frame
 //                                       when it creates the node.
 class TrackerNode : public Node {
 public:
+    static constexpr int kMaxPoints = 4;
+
     std::string description() const override {
-        return "Tracks a feature through the shot, and can stabilize the input on it or match-move by it.";
+        return "Tracks up to four features through the shot; can stabilize the input on them or match-move by them "
+               "(translate, or rotate and scale), and gives four tracks to a CornerPin.";
     }
     using Node::Node;
 
@@ -48,10 +69,15 @@ public:
     std::vector<ParamSpec> paramSpecs() const override;
     int maxInputs() const override { return 1; }
 
-    // How far the input is moved at the frame being rendered, in pixels at
-    // `scale`. Only inside a render, as it reads the track at the reference
-    // frame with paramAt().
-    Vec2 offset(const RenderContext& ctx) const;
+    // Point i's parameter: "track", "track2", "track3" or "track4".
+    static std::string trackParam(int i) { return i == 0 ? "track" : "track" + std::to_string(i + 1); }
+    // How many points are tracked at `frame` (1 to 4); throws Error out of range.
+    int points(double frame) const;
+
+    // How the input is moved at `frame`, in pixels at `scale` (identity for
+    // mode none). Works inside a render (its snapshot) and outside it (the
+    // live parameters), so a viewer can draw the tracks where they end up.
+    Affine motion(double frame, double scale = 1) const;
 
     ImageInfo computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const override;
     Box inputRegion(const RenderContext& ctx, int index, const Box& outputRegion) const override;
@@ -80,26 +106,26 @@ std::optional<PatternMatch> findPattern(const Image& a, Vec2 from, const Image& 
 // One tracked frame.
 struct TrackKey {
     double frame = 0;
-    Vec2 position{};
-    double score = 1;
+    std::vector<Vec2> positions;  // one per point
+    double score = 1;             // the worst of the points' matches
 };
 
 struct TrackResult {
-    // From `first` (where the track starts: its position there, score 1)
+    // From `first` (where the tracks start: their positions there, score 1)
     // towards `last`, one per frame, as far as it got.
     std::vector<TrackKey> keys;
     // Why it stopped before `last`; empty if it got there.
     std::string stopped;
 };
 
-// Tracks `tracker`'s feature from frame `first` to `last` (either way),
-// starting from its `track` at `first`, with its pattern, search and
-// min_score parameters. The pattern is always the one at `first`, so the
-// track doesn't drift; tracking stops at a frame where the feature can't be
-// found well enough. Renders the tracker's input at full size, with the
-// project's settings; changes nothing (the caller keys the result).
-// `cancel` stops it between frames, keeping what's been tracked (stopped:
-// "cancelled"); `progress` is told each frame as it's done.
+// Tracks `tracker`'s features from frame `first` to `last` (either way),
+// starting from their tracks at `first`, with its pattern, search,
+// min_score and pattern parameters. Tracking stops at a frame where any of
+// the features can't be found well enough. Renders the tracker's input at
+// full size, with the project's settings; changes nothing (the caller keys
+// the result: trackedCurves()). `cancel` stops it between frames, keeping
+// what's been tracked (stopped: "cancelled"); `progress` is told each
+// frame as it's done.
 TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& project, int first, int last,
                         const std::atomic<bool>* cancel = nullptr,
                         const std::function<void(const TrackKey&)>& progress = {});
@@ -111,13 +137,28 @@ TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& proje
 struct TrackPlan {
     std::string name;  // the tracker's, for messages
     int first = 0, last = 0;
-    Vec2 start{};
+    std::vector<Vec2> starts;  // one per point
     int patternSize = 25, searchSize = 75;
     double minScore = 0.8;
+    bool everyFrame = false;  // the pattern from the frame before, not the first
     std::shared_ptr<const Snapshot> input;
 };
 TrackPlan planTrack(const TrackerNode& tracker, int first, int last);
 TrackResult runTrack(const TrackPlan& plan, const ProjectSettings& project, const std::atomic<bool>* cancel = nullptr,
                      const std::function<void(const TrackKey&)>& progress = {});
+
+// The tracker's track parameters with `result` keyed in (linear), as
+// (parameter, curve) pairs, for the caller to set.
+std::vector<std::pair<std::string, Curve>> trackedCurves(const TrackerNode& tracker, const TrackResult& result);
+
+// A CornerPin that moves what's under the four tracks on the reference
+// frame as they move: `from` the tracks there, `to` the tracks (their
+// curves, or their values if they're not animated). Throws Error unless
+// the tracker has four points.
+struct CornerPinKeys {
+    std::array<Vec2, 4> from{};
+    std::array<Curve, 4> to{};
+};
+CornerPinKeys cornerPinFromTracker(const TrackerNode& tracker);
 
 }  // namespace puke

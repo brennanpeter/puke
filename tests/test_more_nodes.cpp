@@ -921,21 +921,21 @@ static void testTrackFrames() {
     TrackResult r = trackFrames(tracker, g.settings(), 1, 12);
     CHECK(r.stopped.empty() && r.keys.size() == 12);
     bool onPath = true;
-    for (const TrackKey& k : r.keys) onPath = onPath && close(k.position, pathAt(k.frame), 0.05) && k.score > 0.95;
+    for (const TrackKey& k : r.keys) onPath = onPath && close(k.positions[0], pathAt(k.frame), 0.05) && k.score > 0.95;
     CHECK(onPath);
     CHECK(r.keys.front().frame == 1 && r.keys.back().frame == 12);
 
     // Backwards, from where the track is at frame 12.
     tracker.setParam("track", pathAt(12));
     r = trackFrames(tracker, g.settings(), 12, 3);
-    CHECK(r.stopped.empty() && r.keys.size() == 10 && r.keys.back().frame == 3 && close(r.keys.back().position, pathAt(3), 0.05));
+    CHECK(r.stopped.empty() && r.keys.size() == 10 && r.keys.back().frame == 3 && close(r.keys.back().positions[0], pathAt(3), 0.05));
 
     // From the track's value at `first` when it's animated.
     Curve c;
     c.setKey(5, pathAt(5));
     tracker.setCurve("track", c);
     r = trackFrames(tracker, g.settings(), 5, 7);
-    CHECK(r.keys.size() == 3 && close(r.keys.back().position, pathAt(7), 0.05));
+    CHECK(r.keys.size() == 3 && close(r.keys.back().positions[0], pathAt(7), 0.05));
 
     // The feature covered from frame 8: stops there, keeping the frames before.
     src.hiddenFrom = 8;
@@ -1011,6 +1011,121 @@ static void testTrackerMoves() {
 
     tracker.setParam("mode", std::string("sideways"));
     CHECK_THROWS(e.info(tracker, at5), "mode must be none, stabilize or match-move");
+}
+
+namespace {
+
+// Four soft spots (the corners of a square, 40 pixels apart round
+// (48, 48)), turning 2 degrees and growing 2% a frame round the middle
+// from frame 1. With `growing`, each spot also widens a lot over the frames.
+class Spots : public Node {
+public:
+    Spots(std::string name, bool growing) : Node(std::move(name)), growing_(growing) {}
+    const char* typeName() const override { return "Spots"; }
+    static Vec2 at(int i, double frame) {
+        const double corners[4][2] = {{-20, -20}, {20, -20}, {20, 20}, {-20, 20}};
+        const double a = (frame - 1) * 2 * 3.14159265358979 / 180, k = 1 + 0.02 * (frame - 1);
+        const double x = corners[i][0], y = corners[i][1];
+        return {48 + k * (std::cos(a) * x - std::sin(a) * y), 48 + k * (std::sin(a) * x + std::cos(a) * y)};
+    }
+    ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const>) const override {
+        return {Box{0, 0, 96, 96}, Box{0, 0, 96, 96}, ChannelList{"R", "G", "B", "A"}};
+    }
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const>) const override {
+        Image out(region, {"R", "G", "B", "A"});
+        const double sigma = growing_ ? 1.5 + 0.5 * (ctx.frame - 1) : 2.5;
+        for (int y = region.y0; y < region.y1; ++y)
+            for (int x = region.x0; x < region.x1; ++x) {
+                double v = 0;
+                for (int i = 0; i < 4; ++i) {
+                    const Vec2 p = at(i, ctx.frame);
+                    const double dx = x + 0.5 - p[0], dy = y + 0.5 - p[1];
+                    v += std::exp(-(dx * dx + dy * dy) / (2 * sigma * sigma));
+                }
+                for (int c = 0; c < 3; ++c) out.pixel(x, y)[c] = float(v);
+                out.pixel(x, y)[3] = 1;
+            }
+        return out;
+    }
+
+private:
+    bool growing_;
+};
+
+bool closeTo(Vec2 a, Vec2 b, double tolerance) { return std::hypot(a[0] - b[0], a[1] - b[1]) < tolerance; }
+
+}  // namespace
+
+static void testTrackerPoints() {
+    Graph g;
+    auto& spots = g.create<Spots>("Spots", false);
+    auto& tracker = static_cast<TrackerNode&>(add(g, "Tracker", "Tracker1"));
+    g.connect(spots, tracker, 0);
+    tracker.setParam("points", 4);
+    for (int i = 0; i < 4; ++i) tracker.setParam(TrackerNode::trackParam(i), Spots::at(i, 1));
+    tracker.setParam("pattern_size", 15);
+    tracker.setParam("search_size", 31);
+
+    // All four tracked, keyed as track .. track4.
+    const TrackResult r = trackFrames(tracker, g.settings(), 1, 8);
+    CHECK(r.stopped.empty() && r.keys.size() == 8 && r.keys.back().positions.size() == 4);
+    bool onPath = true;
+    for (const TrackKey& k : r.keys)
+        for (int i = 0; i < 4; ++i) onPath = onPath && closeTo(k.positions[i], Spots::at(i, k.frame), 0.1);
+    CHECK(onPath);
+    for (auto& [key, curve] : trackedCurves(tracker, r)) tracker.setCurve(key, std::move(curve));
+    CHECK(tracker.curve("track4") && tracker.curve("track4")->keys().size() == 8);
+
+    // Match-move, rotate and scale: the input turned and grown as the spots
+    // are, so on frame 8 the frame-1 spot positions land on frame 8's.
+    tracker.setParam("reference_frame", 1);
+    tracker.setParam("mode", std::string("match-move"));
+    tracker.setParam("transform", std::string("rotate and scale"));
+    const Affine m = tracker.motion(8);
+    bool fits = true;
+    for (int i = 0; i < 4; ++i) {
+        const auto [x, y] = m.apply(Spots::at(i, 1)[0], Spots::at(i, 1)[1]);
+        fits = fits && closeTo({x, y}, Spots::at(i, 8), 0.1);
+    }
+    CHECK(fits && std::fabs(std::sqrt(m.determinant()) - 1.14) < 0.005);  // grown 14%
+    // Stabilize: the other way, so frame 8's spots go back to frame 1's.
+    tracker.setParam("mode", std::string("stabilize"));
+    const auto [sx, sy] = tracker.motion(8).apply(Spots::at(2, 8)[0], Spots::at(2, 8)[1]);
+    CHECK(closeTo({sx, sy}, Spots::at(2, 1), 0.1));
+    RenderContext at8;
+    at8.frame = 8;
+    const Vec2 home = Spots::at(0, 1);
+    CHECK(renderChecked(tracker, at8).pixel(int(home[0]), int(home[1]))[0] > 0.8);  // a spot back where it was
+    // Translate only: the spots' average movement (here none: they turn round their middle).
+    tracker.setParam("transform", std::string("translate"));
+    CHECK(std::fabs(tracker.motion(8).c) < 0.1 && std::fabs(tracker.motion(8).f) < 0.1 && tracker.motion(8).a == 1);
+
+    // A CornerPin from the four tracks: from the reference frame's, to the curves.
+    const CornerPinKeys pin = cornerPinFromTracker(tracker);
+    CHECK(closeTo(pin.from[1], Spots::at(1, 1), 0.01) && pin.to[3] == *tracker.curve("track4"));
+    tracker.setParam("points", 2);
+    CHECK_THROWS(cornerPinFromTracker(tracker), "Tracker1: a corner pin needs four points (points is 2)");
+    tracker.setParam("points", 1);
+    tracker.setParam("transform", std::string("rotate and scale"));
+    CHECK_THROWS(tracker.motion(8), "Tracker1: rotate and scale needs two or more points");
+    tracker.setParam("points", 5);
+    CHECK_THROWS(tracker.motion(8), "Tracker1: points must be 1, 2, 3 or 4");
+
+    // A feature that changes: the first frame's pattern loses it; the frame before's follows it.
+    auto& growing = g.create<Spots>("Growing", true);
+    auto& t2 = static_cast<TrackerNode&>(add(g, "Tracker", "Tracker2"));
+    g.connect(growing, t2, 0);
+    t2.setParam("track", Spots::at(0, 1));
+    t2.setParam("pattern_size", 15);
+    t2.setParam("search_size", 31);
+    t2.setParam("min_score", 0.9);
+    const TrackResult lost = trackFrames(t2, g.settings(), 1, 12);
+    CHECK(!lost.stopped.empty() && lost.stopped.find("below min_score") != std::string::npos);
+    t2.setParam("pattern", std::string("every frame"));
+    const TrackResult kept = trackFrames(t2, g.settings(), 1, 12);
+    CHECK(kept.stopped.empty() && closeTo(kept.keys.back().positions[0], Spots::at(0, 12), 0.5));
+    t2.setParam("pattern", std::string("sometimes"));
+    CHECK_THROWS(trackFrames(t2, g.settings(), 1, 12), "Tracker2: pattern must be first frame or every frame");
 }
 
 static void testAddGrain() {
@@ -1279,6 +1394,7 @@ int main() {
         testFindPattern();
         testTrackFrames();
         testTrackerMoves();
+        testTrackerPoints();
         testAddGrain();
         testDenoise();
         testHomography();

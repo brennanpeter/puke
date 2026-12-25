@@ -114,7 +114,7 @@ async def main():
         expected = {"list_node_types", "describe_node_type", "color_spaces", "get_graph", "set_project", "create_node",
                     "set_params", "reset_params", "set_keys", "track", "connect", "disconnect", "rename_node", "delete_node",
                     "undo", "image_info", "view", "pixel_stats", "list_files", "new_project", "load_project",
-                    "save_project", "render_writes", "list_recipes", "read_recipe", "measure_grain"}
+                    "save_project", "render_writes", "list_recipes", "read_recipe", "measure_grain", "make_corner_pin"}
         check(expected <= tools, f"tools: missing {expected - tools}")
 
         # Learning what there is.
@@ -231,6 +231,26 @@ async def main():
         msg = text(await call("undo"))
         check("track" not in next(n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Track").get("animated", {}),
               f"tracking is one undo step: {msg}")
+        # Four points (round the dot's edge), keyed as one undo step; a CornerPin from them.
+        data(await call("set_params", node="Track", params={
+            "points": 4, "track": [10, 18], "track2": [16, 12], "track3": [22, 18], "track4": [16, 24]}))
+        t = data(await call("track", node="Track", first_frame=1001, last_frame=1005))
+        check(t["points"] == 4 and t["frames_tracked"] == 5 and "stopped" not in t, f"four points: {t}")
+        tr = next(n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Track")
+        check(set(tr.get("animated", {})) == {"track", "track2", "track3", "track4"}, f"all keyed: {tr}")
+        data(await call("set_params", node="Track", params={"reference_frame": 1001}))
+        pin = data(await call("make_corner_pin", tracker="Track"))
+        check(pin["type"] == "CornerPin" and set(pin.get("animated", {})) == {"to1", "to2", "to3", "to4"}
+              and pin["params"]["from3"] == [22, 18], f"a CornerPin from the tracks: {pin}")
+        text(await call("undo"))
+        check(not any(n["type"] == "CornerPin" for n in data(await call("get_graph"))["nodes"]), "one undo step")
+        text(await call("undo"))  # the reference frame
+        text(await call("undo"))  # the tracking
+        tr = next(n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Track")
+        check(not tr.get("animated"), f"tracking four points is one undo step: {tr}")
+        data(await call("set_params", node="Track", params={"points": 2}))
+        r = await call("make_corner_pin", tracker="Track")
+        check(field(r, "is_error") and "four points" in text(r), "a corner pin needs four points")
         for n in ("Track", "Slide", "Dot"):
             text(await call("delete_node", node=n))
 

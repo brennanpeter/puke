@@ -125,6 +125,25 @@ async def main():
             check("track" in track.get("animated", {}), f"keyed in puke_gui: {track}")
             msg = text(await call("undo"))
             check("Assistant: animate Track.track" in msg, f"one undo step: {msg}")
+            # Four points, keyed as one undo step; a CornerPin from them, as another.
+            data(await call("set_params", node="Track", params={
+                "points": 4, "track": [10, 18], "track2": [16, 12], "track3": [22, 18], "track4": [16, 24]}))
+            t = data(await call("track", node="Track", first_frame=1, last_frame=4))
+            check(t["points"] == 4 and t["frames_tracked"] == 4 and "stopped" not in t, f"four points: {t}")
+            track = next(n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Track")
+            check(set(track.get("animated", {})) == {"track", "track2", "track3", "track4"}, f"all keyed: {track}")
+            data(await call("set_params", node="Track", params={"reference_frame": 1}))
+            pin = data(await call("make_corner_pin", tracker="Track", name="Pin"))
+            check(pin["name"] == "Pin" and set(pin.get("animated", {})) == {"to1", "to2", "to3", "to4"}, f"pin: {pin}")
+            check(pin["params"]["from2"] == [16, 12], f"from the reference frame: {pin}")
+            msg = text(await call("undo"))
+            check("make a CornerPin from Track" in msg and "Pin" not in
+                  [n["name"] for n in data(await call("get_graph"))["nodes"]], f"one undo step: {msg}")
+            text(await call("undo"))  # the reference frame
+            msg = text(await call("undo"))
+            check("Assistant: animate Track" in msg and "track4" not in next(
+                n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Track").get("animated", {}),
+                f"tracking four points is one undo step: {msg}")
             for n in ("Track", "Slide", "Dot"):
                 text(await call("delete_node", node=n))
 

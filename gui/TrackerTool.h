@@ -21,17 +21,18 @@ namespace pukegui {
 
 class Document;
 
-// Placing and tracking the selected Tracker node's feature in the viewer.
+// Placing and tracking the selected Tracker node's features in the viewer.
 //
-// It draws the track at the current frame (a cross), the pattern square
-// around it (solid) and the search square (dashed), and the path of the
-// track's keys. Drag inside the pattern square to move the track (keying
-// it at the current frame once it's animated), and drag either square's
-// edge to resize it. Each drag is one undo step. The track is drawn where
-// the feature is in the Tracker's input, so a stabilized or match-moved
-// view of the Tracker itself doesn't line up with it.
+// For each of its points it draws the track at the current frame (a cross,
+// numbered when there are several), the pattern square around it (solid)
+// and the search square (dashed), and the path of the track's keys. Drag
+// inside a pattern square to move that track (keying it at the current
+// frame once it's animated), and drag a square's edge to resize every
+// point's squares. Each drag is one undo step. When the viewer shows the
+// Tracker itself, stabilizing or match-moving, the tracks are drawn (and
+// dragged) where they are in that picture.
 //
-// track() follows the feature from the current frame to the end (or start)
+// track() follows the features from the current frame to the end (or start)
 // of the project's range on a thread of its own, so editing and viewing
 // carry on meanwhile; it tracks the graph as it was when it started. When
 // it finishes, stops or is stopped, the frames tracked are keyed as one
@@ -66,10 +67,13 @@ signals:
 private:
     enum class Drag { None, Move, Pattern, Search };
 
-    // The selected Tracker's track and square sizes at the current frame.
+    // The selected Tracker's tracks and square sizes at the current frame,
+    // in the input's pixels, and how the viewer's picture is moved from
+    // the input's (when it shows the Tracker itself).
     struct Boxes {
-        QPointF center;
+        std::vector<QPointF> centers;
         int pattern = 25, search = 75;
+        puke::Affine view;
     };
     std::optional<Boxes> boxes() const;
     void setStatus(const QString& status);
@@ -78,7 +82,9 @@ private:
 
     Document& doc_;
     Drag drag_ = Drag::None;
-    QPointF dragFrom_;
+    int dragPoint_ = 0;  // which point's square is being dragged
+    QPointF dragFrom_;   // in the input's pixels
+    puke::Affine dragView_;  // the view as the drag started: moving a track moves a stabilized view
     bool editOpen_ = false;
 
     // Tracking. Keys come from the thread through `progress_` (a plain

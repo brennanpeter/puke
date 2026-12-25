@@ -16,10 +16,9 @@ it was filmed: same light, same focus, same motion blur.
 
 The same method covers any patch on a surface that moves with the
 camera: a logo to hide, a poster or screen to replace, a crack to paint
-out. puke's Tracker follows one point, so it handles movement across
-the frame (a pan, a dolly past a wall); signs that turn, grow or tilt
-in perspective need a four-point corner pin, which puke doesn't have
-yet.
+out. One tracked point handles movement across the frame (a pan, a
+dolly past a wall); signs that turn, grow or tilt in perspective need
+four points and a CornerPin.
 
 ## The graph
 
@@ -142,4 +141,6 @@ bricks, and its edges should be as soft and as smeared as the wall's.
   grain").
 - **Light that changes** during the shot (clouds, a passing shadow):
   key MatchLight's multiply.
-- **Signs in perspective** need a corner pin (on puke's roadmap).
+- **Signs in perspective**: track the sign's four corners with one
+  Tracker (`points` 4), and make a CornerPin from it (the viewer's
+  CornerPin button, or the assistant's `make_corner_pin`).
