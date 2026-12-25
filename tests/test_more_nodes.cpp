@@ -1,6 +1,6 @@
 // Crop, Reformat, Shuffle, Premult/Unpremult, Blur, Keyer, Despill, the
-// time nodes (TimeOffset, FrameHold, FrameBlend, TimeBlur), Tracker and
-// AddGrain.
+// time nodes (TimeOffset, FrameHold, FrameBlend, TimeBlur), Tracker,
+// AddGrain and Denoise.
 
 #include <algorithm>
 #include <cmath>
@@ -1068,6 +1068,100 @@ static void testAddGrain() {
     CHECK_THROWS(measureGrain(img, {0, 0, 20, 96}), "at least 24 pixels each way, not 20x96");
 }
 
+namespace {
+
+// R, G and B are a value per frame (5 on frame 10: a flash), everywhere; A is 1.
+class Flash : public Node {
+public:
+    using Node::Node;
+    const char* typeName() const override { return "Flash"; }
+    static float valueAt(double f) { return f == 10 ? 5.0f : float(f) / 100; }
+    ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const>) const override {
+        return {Box{0, 0, 8, 8}, Box{0, 0, 8, 8}, ChannelList{"R", "G", "B", "A"}};
+    }
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const>) const override {
+        Image out(region, {"R", "G", "B", "A"});
+        for (int y = region.y0; y < region.y1; ++y)
+            for (int x = region.x0; x < region.x1; ++x)
+                for (int c = 0; c < 4; ++c) out.pixel(x, y)[c] = c == 3 ? 1.0f : valueAt(ctx.frame);
+        return out;
+    }
+};
+
+}  // namespace
+
+static void testDenoise() {
+    Graph g;
+    const Box box{0, 0, 96, 96};
+    // A step edge (0.1 left, 0.9 right) with grain of strength 0.02 at mid-gray.
+    auto& src = g.create<SourceNode>("Src", box, ChannelList{"R", "G", "B", "A"},
+                                     [](int x, int, int c) { return c == 3 ? 1.0f : x < 48 ? 0.1f : 0.9f; }, box);
+    Node& grain = add(g, "AddGrain", "AddGrain1");
+    grain.setParam("size", Color{0, 0, 0, 0});
+    grain.setParam("intensity", Color{0.02, 0.02, 0.02, 0});
+    g.connect(src, grain, 0);
+    Node& dn = add(g, "Denoise", "Denoise1");
+    g.connect(grain, dn, 0);
+    dn.setParam("noise", Color{0.02, 0.02, 0.02, 0});
+    RenderContext ctx;
+    ctx.frame = 5;
+    const Image noisy = Engine().render(grain, ctx, box);
+    const Image clean = renderChecked(dn, ctx);  // the same however it's tiled
+    auto part = [](const Image& img, Box b) {
+        Image out(b, img.channels());
+        for (int y = b.y0; y < b.y1; ++y)
+            for (int x = b.x0; x < b.x1; ++x)
+                for (int c = 0; c < img.numChannels(); ++c) out.pixel(x, y)[c] = img.pixel(x, y)[c];
+        return out;
+    };
+    const Box left{4, 4, 44, 92}, right{52, 4, 92, 92};
+    auto [noisyMean, noisyDev] = meanAndDeviation(part(noisy, right), 0);
+    auto [cleanMean, cleanDev] = meanAndDeviation(part(clean, right), 0);
+    CHECK(cleanDev < noisyDev / 2.5 && std::fabs(cleanMean - noisyMean) < 0.002);  // less grain, same color
+    CHECK(meanAndDeviation(part(clean, left), 0).second < meanAndDeviation(part(noisy, left), 0).second / 2.5);
+    // The edge stays sharp: the pixels either side keep to their own side.
+    double worst = 0;
+    for (int y = 0; y < 96; ++y)
+        worst = std::max({worst, std::fabs(clean.pixel(47, y)[0] - 0.1), std::fabs(clean.pixel(48, y)[0] - 0.9)});
+    CHECK(worst < 0.1);
+    CHECK(meanAndDeviation(clean, 3).second < 1e-6 && clean.pixel(3, 3)[3] == 1.0f);  // alpha passes through
+
+    // No noise in a channel, or a mix of 0: left alone.
+    dn.setParam("noise", Color{0, 0.02, 0.02, 0});
+    CHECK(renderChecked(dn, ctx).pixel(10, 10)[0] == noisy.pixel(10, 10)[0]);
+    dn.setParam("noise", Color{0.02, 0.02, 0.02, 0});
+    dn.setParam("mix", 0.0);
+    CHECK(renderChecked(dn, ctx).pixel(10, 10)[1] == noisy.pixel(10, 10)[1]);
+    dn.setParam("mix", 1.0);
+
+    // Spatial needs its neighbours: size pixels around, fewer at a proxy scale.
+    CHECK((dn.inputRegion(ctx, 0, Box{10, 10, 20, 20}) == Box{7, 7, 23, 23}));
+    RenderContext half = ctx;
+    half.scale = 0.5;
+    CHECK((dn.inputRegion(half, 0, Box{10, 10, 20, 20}) == Box{8, 8, 22, 22}));
+
+    // Temporal: a median over frames either side takes out a one-frame flash.
+    auto& flash = g.create<Flash>("Flash");
+    g.connect(flash, dn, 0);
+    dn.setParam("method", std::string("temporal"));
+    CHECK((dn.inputFrames(ctx, 0) == std::vector<double>{3, 4, 5, 6, 7}));
+    CHECK((dn.inputRegion(ctx, 0, Box{10, 10, 20, 20}) == Box{10, 10, 20, 20}));
+    RenderContext f10;
+    f10.frame = 10;
+    Image t = renderChecked(dn, f10);
+    CHECK_NEAR(t.pixel(2, 2)[0], 0.11f);  // the median of 0.08, 0.09, 5, 0.11, 0.12
+    CHECK(t.pixel(2, 2)[3] == 1.0f);
+    dn.setParam("frames", 1);
+    CHECK_NEAR(renderChecked(dn, f10).pixel(2, 2)[0], 0.11f);  // of 0.09, 5, 0.11
+
+    dn.setParam("method", std::string("both"));
+    CHECK_THROWS(Engine().render(dn, ctx, box), "Denoise1: method must be spatial or temporal, not 'both'");
+    dn.setParam("method", std::string("spatial"));
+    g.connect(grain, dn, 0);
+    dn.setParam("noise", Color{-1, 0, 0, 0});
+    CHECK_THROWS(Engine().render(dn, ctx, box), "Denoise1: noise can't be negative");
+}
+
 int main() {
     try {
         testCrop();
@@ -1089,6 +1183,7 @@ int main() {
         testTrackFrames();
         testTrackerMoves();
         testAddGrain();
+        testDenoise();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

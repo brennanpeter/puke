@@ -117,6 +117,6 @@ indistinguishable from the actor's.
 - **Film**: bigger grain (2 to 3 pixels), stronger in blue, and a
   response nearer 1.
 - **Regrain**: denoise the plate for clean keys or paint, then put its
-  own grain back over the result (coming in puke: Denoise and regrain).
+  own grain back over the result (see "Denoise and regrain").
 - **Finding a different seed**: two AddGrains with the same settings
   and seed make identical grain; give each element its own seed.
