@@ -58,7 +58,7 @@ class TempDirTest(unittest.TestCase):
 class GraphTests(unittest.TestCase):
     def test_node_types(self):
         types = puke.node_types()
-        builtin = ["AddGrain", "Backdrop", "Blur", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "FrameBlend", "FrameHold", "Grade", "Keyer", "Merge", "Premult", "Read", "Reformat", "Retime", "Roto", "Shuffle", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "Write"]
+        builtin = ["AddGrain", "Backdrop", "Blur", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "FrameBlend", "FrameHold", "Grade", "Keyer", "Merge", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "Shuffle", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "Write"]
         self.assertEqual(types[:len(builtin)], builtin)
         self.assertTrue(all(t.startswith("ofx:") for t in types[len(builtin):]))
 
@@ -578,8 +578,44 @@ class ProjectTests(TempDirTest):
         self.assertAlmostEqual(p2[0], 48 + 8, delta=0.1)
         self.assertAlmostEqual(p2[1], 30 + 4, delta=0.1)
         self.assertTrue(t2.animated("track") and t2.animated("track2"))
-        with self.assertRaisesRegex(puke.Error, "only Tracker nodes track"):
+        with self.assertRaisesRegex(puke.Error, "only Tracker and PlanarTracker nodes track"):
             move.track(1, 3)
+
+    def test_planar_track(self):
+        # A grainy (textured) frame, moving 1 pixel right and half down and
+        # growing 1.25% a frame.
+        g = puke.Graph()
+        g.format = (160, 120)
+        flat = g.create("Constant", "Flat", color=(0.5, 0.5, 0.5, 1))
+        grain = g.create("AddGrain", "Grain", size=(3, 3, 3, 0), intensity=(0.3, 0.3, 0.3, 0))
+        g.connect(flat, grain)
+        hold = g.create("FrameHold", "Hold", frame=1)
+        g.connect(grain, hold)
+        move = g.create("Transform", "Move", center=(80, 60))
+        g.connect(hold, move)
+        move.set_key("translate", 1, (0, 0), "linear")
+        move.set_key("translate", 9, (8, 4), "linear")
+        move.set_key("scale", 1, (1, 1), "linear")
+        move.set_key("scale", 9, (1.1, 1.1), "linear")
+        t = g.create("PlanarTracker", "Surface")
+        g.connect(move, t)
+        corners = [(50, 40), (110, 40), (110, 80), (50, 80)]
+        for i, c in enumerate(corners):
+            t[f"corner{i + 1}"] = c
+        r = t.track(1, 9)
+        self.assertEqual(r["stopped"], "")
+        self.assertEqual(r["params"], ["corner1", "corner2", "corner3", "corner4"])
+        for frame, positions, score in r["keys"]:
+            k, d = 1 + 0.0125 * (frame - 1), (frame - 1) / 8
+            for (x, y), (cx, cy) in zip(positions, corners):
+                self.assertAlmostEqual(x, 80 + k * (cx - 80) + 8 * d, delta=0.1)
+                self.assertAlmostEqual(y, 60 + k * (cy - 60) + 4 * d, delta=0.1)
+            self.assertGreater(score, 0.95)
+        self.assertEqual(len(t.keys("corner3")), 9)
+        # It passes the picture through.
+        e = puke.Engine()
+        self.assertEqual(e.render(t, frame=5, region=puke.Box(60, 50, 61, 51)).pixel(60, 50),
+                         e.render(move, frame=5, region=puke.Box(60, 50, 61, 51)).pixel(60, 50))
 
     def test_proxy(self):
         g = puke.Graph()

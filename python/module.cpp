@@ -42,6 +42,7 @@
 #include "puke/nodes/GrainNodes.h"
 #include "puke/nodes/ReadNode.h"
 #include "puke/nodes/Registry.h"
+#include "puke/nodes/PlanarTrackerNode.h"
 #include "puke/nodes/TrackerNode.h"
 #include "puke/nodes/WriteNode.h"
 #include "puke/project/Project.h"
@@ -526,8 +527,8 @@ Values are bool, int, float, str, or a sequence of 2 (Vec2) or 4 (Color) numbers
         .def(
             "track",
             [](const NodeRef& n, int first, int last, bool apply) {
-                const auto* tracker = dynamic_cast<const puke::TrackerNode*>(&n.get());
-                if (!tracker) throw puke::Error(n.get().name() + ": only Tracker nodes track");
+                const auto* tracker = dynamic_cast<const puke::TrackingNode*>(&n.get());
+                if (!tracker) throw puke::Error(n.get().name() + ": only Tracker and PlanarTracker nodes track");
                 const puke::TrackResult r = puke::trackFrames(*tracker, n.graph->settings(), first, last);
                 if (apply)
                     for (auto& [key, curve] : puke::trackedCurves(*tracker, r)) n.get().setCurve(key, std::move(curve));
@@ -537,15 +538,21 @@ Values are bool, int, float, str, or a sequence of 2 (Vec2) or 4 (Color) numbers
                     for (const auto& p : k.positions) positions.append(py::make_tuple(p[0], p[1]));
                     keys.append(py::make_tuple(k.frame, positions, k.score));
                 }
+                py::list params;
+                for (std::size_t i = 0; i < (r.keys.empty() ? 0 : r.keys[0].positions.size()); ++i)
+                    params.append(tracker->pointParam(int(i)));
                 py::dict out;
                 out["keys"] = keys;
+                out["params"] = params;
                 out["stopped"] = r.stopped;
                 return out;
             },
             "first"_a, "last"_a, "apply"_a = true,
-            "Tracker only: follows its features (`points` of them) from frame `first` to `last` (either way), "
-            "from their tracks at `first`. With apply, keys track, track2... on every frame tracked (linear). "
-            "Returns {'keys': [(frame, [(x, y) per point], worst score)], 'stopped': why it stopped short, or ''}.")
+            "Tracker and PlanarTracker only: follows its features (`points` of them), or its surface, from frame "
+            "`first` to `last` (either way), from where they are at `first`. With apply, keys their parameters "
+            "(track, track2... or corner1..corner4) on every frame tracked (linear). Returns {'keys': [(frame, "
+            "[(x, y) per point], worst score)], 'params': the parameters, in that order, 'stopped': why it stopped "
+            "short, or ''}.")
         .def(
             "get",
             [](const NodeRef& n, const std::string& key, py::object fallback) {

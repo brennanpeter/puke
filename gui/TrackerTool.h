@@ -21,16 +21,21 @@ namespace pukegui {
 
 class Document;
 
-// Placing and tracking the selected Tracker node's features in the viewer.
+// Placing and tracking the selected Tracker's features, or PlanarTracker's
+// surface, in the viewer.
 //
-// For each of its points it draws the track at the current frame (a cross,
-// numbered when there are several), the pattern square around it (solid)
-// and the search square (dashed), and the path of the track's keys. Drag
-// inside a pattern square to move that track (keying it at the current
-// frame once it's animated), and drag a square's edge to resize every
-// point's squares. Each drag is one undo step. When the viewer shows the
-// Tracker itself, stabilizing or match-moving, the tracks are drawn (and
-// dragged) where they are in that picture.
+// For each of a Tracker's points it draws the track at the current frame
+// (a cross, numbered when there are several), the pattern square around it
+// (solid) and the search square (dashed), and the path of the track's
+// keys. Drag inside a pattern square to move that track (keying it at the
+// current frame once it's animated), and drag a square's edge to resize
+// every point's squares. When the viewer shows the Tracker itself,
+// stabilizing or match-moving, the tracks are drawn (and dragged) where
+// they are in that picture.
+//
+// For a PlanarTracker it draws the surface's outline through its four
+// corners, numbered, and their paths; drag a corner to move it. Each drag
+// is one undo step.
 //
 // track() follows the features from the current frame to the end (or start)
 // of the project's range on a thread of its own, so editing and viewing
@@ -43,11 +48,11 @@ public:
     explicit TrackerTool(Document& doc, QObject* parent = nullptr);
     ~TrackerTool() override;  // stops tracking, keying nothing
 
-    // The selected node, if it's a Tracker: what this edits.
-    puke::TrackerNode* node() const;
+    // The selected node, if it's a Tracker or PlanarTracker: what this edits.
+    puke::TrackingNode* node() const;
 
-    // Starts tracking the selected Tracker. False, with `error` saying why,
-    // if it can't (no Tracker selected, already tracking, nothing to track,
+    // Starts tracking the selected node. False, with `error` saying why, if
+    // it can't (no tracker selected, already tracking, nothing to track,
     // already at that end of the range...).
     bool track(bool forward, QString* error = nullptr);
     bool tracking() const { return thread_.joinable(); }
@@ -67,11 +72,13 @@ signals:
 private:
     enum class Drag { None, Move, Pattern, Search };
 
-    // The selected Tracker's tracks and square sizes at the current frame,
-    // in the input's pixels, and how the viewer's picture is moved from
-    // the input's (when it shows the Tracker itself).
+    // The selected node's points (tracks or corners) and a Tracker's square
+    // sizes at the current frame, in the input's pixels, and how the
+    // viewer's picture is moved from the input's (when it shows the Tracker
+    // itself).
     struct Boxes {
         std::vector<QPointF> centers;
+        bool planar = false;  // corners: no squares, joined up
         int pattern = 25, search = 75;
         puke::Affine view;
     };

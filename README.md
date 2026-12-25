@@ -21,7 +21,7 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
 - **Nodes**: Read, Write, Constant, Grade, Merge, Transform, CornerPin, Crop,
   Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Keyer,
   Despill, AddGrain, Denoise, TimeOffset, FrameHold, FrameBlend, TimeBlur, Retime, Tracker,
-  Backdrop.
+  PlanarTracker, Backdrop.
 - **OpenFX plugins**: filters, generators and transitions, with plugin
   overlays drawn in the viewer (with OpenGL, or the OFX 1.5 Draw suite)
   and plugins' own parameter controls in the properties panel. Plugins
@@ -46,8 +46,9 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   - Roto shapes drawn and edited in the viewer.
   - CornerPin corners dragged in the viewer.
   - Tracking in the viewer: place a Tracker's points (up to four) and
-    their pattern and search squares, then track forwards or backwards,
-    with Stop; make a CornerPin that follows four tracks.
+    their pattern and search squares, or a PlanarTracker's four corners
+    round a flat surface, then track forwards or backwards, with Stop;
+    make a CornerPin that follows four tracks or the corners.
   - Colors picked from the viewer into a parameter (a pixel, or a box's
     average), such as the Keyer's screen color.
   - Proxy resolution.

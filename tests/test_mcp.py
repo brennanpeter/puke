@@ -227,7 +227,7 @@ async def main():
         track = next(n for n in keys if n["name"] == "Track")
         check("track" in track.get("animated", {}), f"track keyed: {track}")
         r = await call("track", node="Slide", first_frame=1001, last_frame=1002)
-        check(field(r, "is_error") and "only Tracker nodes track" in text(r), "only Trackers track")
+        check(field(r, "is_error") and "only Tracker and PlanarTracker nodes track" in text(r), "only trackers track")
         msg = text(await call("undo"))
         check("track" not in next(n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Track").get("animated", {}),
               f"tracking is one undo step: {msg}")
@@ -252,6 +252,31 @@ async def main():
         r = await call("make_corner_pin", tracker="Track")
         check(field(r, "is_error") and "four points" in text(r), "a corner pin needs four points")
         for n in ("Track", "Slide", "Dot"):
+            text(await call("delete_node", node=n))
+
+        # A planar track: a grainy (textured) frame drifting 1 pixel right and half down a frame.
+        data(await call("create_node", type="AddGrain", name="Grain", inputs=["BG"],
+                        params={"size": [5, 5, 5, 0], "intensity": [0.3, 0.3, 0.3, 0]}))
+        data(await call("create_node", type="FrameHold", name="Still", inputs=["Grain"], params={"frame": 1001}))
+        data(await call("create_node", type="Transform", name="Drift", inputs=["Still"]))
+        data(await call("set_keys", node="Drift", param="translate", keys=[[1001, [0, 0]], [1005, [4, 2]]],
+                        interpolation="linear"))
+        data(await call("create_node", type="PlanarTracker", name="Surface", inputs=["Drift"], params={
+            "corner1": [12, 8], "corner2": [52, 8], "corner3": [52, 28], "corner4": [12, 28],
+            "reference_frame": 1001}))
+        t = data(await call("track", node="Surface", first_frame=1001, last_frame=1005))
+        check(t["points"] == 4 and t["frames_tracked"] == 5 and "stopped" not in t and t["worst_score"] > 0.95,
+              f"planar track: {t}")
+        sf = next(n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Surface")
+        check(set(sf.get("animated", {})) == {"corner1", "corner2", "corner3", "corner4"}, f"corners keyed: {sf}")
+        pin = data(await call("make_corner_pin", tracker="Surface"))
+        check(pin["type"] == "CornerPin" and set(pin.get("animated", {})) == {"to1", "to2", "to3", "to4"}
+              and pin["params"]["from3"] == [52, 28], f"a CornerPin from the corners: {pin}")
+        text(await call("undo"))
+        text(await call("undo"))  # the tracking
+        sf = next(n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Surface")
+        check(not sf.get("animated"), f"a planar track is one undo step: {sf}")
+        for n in ("Surface", "Drift", "Still", "Grain"):
             text(await call("delete_node", node=n))
 
         # Saving, loading, rendering.

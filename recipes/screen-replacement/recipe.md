@@ -165,6 +165,10 @@ tape's.
   ScreenTrack (see "Motion blur on an animated element").
 - **Something in front of the screen** (a hand, a finger touching it):
   key or roto it from the plate, and merge it back over the comp.
+- **No markers, or markers that won't track**: a PlanarTracker follows
+  the whole surface (every pixel inside four corners you place on it)
+  instead of four points, and makes the same CornerPin. On this shot it
+  lines the panel up a little better than the tape tracks do.
 - **Markers hidden for part of the shot**: track the frames you can,
   and key the lost track by hand where it's covered, or move it to
   another feature on the same surface.

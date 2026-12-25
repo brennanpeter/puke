@@ -12,6 +12,7 @@
 #include "puke/nodes/KeyerNode.h"
 #include "puke/nodes/ShuffleNode.h"
 #include "puke/nodes/TimeNodes.h"
+#include "puke/nodes/PlanarTrackerNode.h"
 #include "puke/nodes/TrackerNode.h"
 #include "puke/nodes/ReformatNode.h"
 #include "puke/nodes/RotoNode.h"
@@ -54,6 +55,7 @@ const std::map<std::string, Factory>& registry() {
         {"Grade", make<GradeNode>()},
         {"Keyer", make<KeyerNode>()},
         {"Merge", make<MergeNode>()},
+        {"PlanarTracker", make<PlanarTrackerNode>()},
         {"Premult", make<PremultNode>()},
         {"Read", make<ReadNode>()},
         {"Reformat", make<ReformatNode>()},

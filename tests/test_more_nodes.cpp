@@ -13,6 +13,7 @@
 #include "puke/core/Homography.h"
 #include "puke/nodes/BlurNode.h"
 #include "puke/nodes/GrainNodes.h"
+#include "puke/nodes/PlanarTrackerNode.h"
 #include "puke/nodes/Registry.h"
 #include "puke/nodes/TimeNodes.h"
 #include "puke/nodes/TrackerNode.h"
@@ -1054,7 +1055,119 @@ private:
 
 bool closeTo(Vec2 a, Vec2 b, double tolerance) { return std::hypot(a[0] - b[0], a[1] - b[1]) < tolerance; }
 
+// A textured square (40..120 by 30..90 on frame 1) seen in perspective as
+// the camera moves: its corners drift by different amounts each frame.
+// Behind it, a background of its own moves the other way. `fading`: the
+// light on it dims 4% a frame.
+class Panel : public Node {
+public:
+    Panel(std::string name, bool fading) : Node(std::move(name)), fading_(fading) {}
+    const char* typeName() const override { return "Panel"; }
+    static Homography::Quad square() { return {{{40, 30}, {120, 30}, {120, 90}, {40, 90}}}; }
+    static Vec2 corner(int i, double frame) {
+        const double a = frame - 1;
+        const double drift[4][2] = {{2.0, 0.8}, {0.6, 1.6}, {1.4, -0.4}, {2.4, 0.2}};
+        return {square()[i][0] + drift[i][0] * a, square()[i][1] + drift[i][1] * a};
+    }
+    static Homography view(double frame) {
+        Homography::Quad to;
+        for (int i = 0; i < 4; ++i) to[i] = {corner(i, frame)[0], corner(i, frame)[1]};
+        return *Homography::fromQuads(square(), to);
+    }
+    ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const>) const override {
+        return {Box{0, 0, 160, 120}, Box{0, 0, 160, 120}, ChannelList{"R", "G", "B", "A"}};
+    }
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const>) const override {
+        Image out(region, {"R", "G", "B", "A"});
+        const Homography back = *Homography::fromQuads(
+            {{{corner(0, ctx.frame)[0], corner(0, ctx.frame)[1]}, {corner(1, ctx.frame)[0], corner(1, ctx.frame)[1]},
+              {corner(2, ctx.frame)[0], corner(2, ctx.frame)[1]}, {corner(3, ctx.frame)[0], corner(3, ctx.frame)[1]}}},
+            square());
+        const double light = fading_ ? 1 - 0.04 * (ctx.frame - 1) : 1;
+        for (int y = region.y0; y < region.y1; ++y)
+            for (int x = region.x0; x < region.x1; ++x) {
+                const auto p = back.apply(x + 0.5, y + 0.5);
+                const double u = (*p)[0], v = (*p)[1];
+                double value;
+                if (u >= 40 && u <= 120 && v >= 30 && v <= 90)
+                    value = light * (0.5 + 0.2 * std::sin(u / 4) * std::cos(v / 5) + 0.15 * std::sin((u + 2 * v) / 7));
+                else {  // the background, moving left
+                    const double bx = x + 0.5 + 3 * (ctx.frame - 1), by = y + 0.5;
+                    value = 0.3 + 0.2 * std::sin(bx / 3) * std::sin(by / 4);
+                }
+                for (int c = 0; c < 3; ++c) out.pixel(x, y)[c] = float(value);
+                out.pixel(x, y)[3] = 1;
+            }
+        return out;
+    }
+
+private:
+    bool fading_;
+};
+
 }  // namespace
+
+static void testPlanarTracker() {
+    Graph g;
+    auto& panel = g.create<Panel>("Panel", false);
+    auto& tracker = static_cast<PlanarTrackerNode&>(add(g, "PlanarTracker", "PlanarTracker1"));
+    g.connect(panel, tracker, 0);
+    for (int i = 0; i < 4; ++i) tracker.setParam(PlanarTrackerNode::cornerParam(i), Panel::corner(i, 1));
+    CHECK(tracker.points(1) == 4 && tracker.pointParam(3) == "corner4");
+
+    // It passes its input through.
+    const Image through = renderChecked(tracker);
+    CHECK(through.region() == (Box{0, 0, 160, 120}) && through.pixel(80, 60)[0] == renderChecked(panel).pixel(80, 60)[0]);
+
+    // The corners followed in perspective, though the background moves another way.
+    const TrackResult r = trackFrames(tracker, g.settings(), 1, 10);
+    CHECK(r.stopped.empty() && r.keys.size() == 10 && r.keys.back().positions.size() == 4);
+    bool onPath = true;
+    double worst = 1;
+    for (const TrackKey& k : r.keys) {
+        for (int i = 0; i < 4; ++i) onPath = onPath && closeTo(k.positions[i], Panel::corner(i, k.frame), 0.05);
+        worst = std::min(worst, k.score);
+    }
+    CHECK(onPath && worst > 0.99);
+    // Backwards too, from the last frame.
+    for (int i = 0; i < 4; ++i) tracker.setParam(PlanarTrackerNode::cornerParam(i), Panel::corner(i, 10));
+    const TrackResult back = trackFrames(tracker, g.settings(), 10, 1);
+    CHECK(back.stopped.empty() && back.keys.size() == 10 && closeTo(back.keys.back().positions[2], Panel::corner(2, 1), 0.05));
+
+    // Keyed as corner1 .. corner4, and a CornerPin following them.
+    for (auto& [key, curve] : trackedCurves(tracker, r)) tracker.setCurve(key, std::move(curve));
+    CHECK(tracker.curve("corner2") && tracker.curve("corner2")->keys().size() == 10);
+    tracker.setParam("reference_frame", 1);
+    const CornerPinKeys pin = cornerPinFromTracker(tracker);
+    CHECK(closeTo(pin.from[1], Panel::corner(1, 1), 1e-9) && pin.to[3] == *tracker.curve("corner4"));
+
+    // A surface whose light changes: matched with its brightness, so still followed.
+    auto& fading = g.create<Panel>("Fading", true);
+    auto& t2 = static_cast<PlanarTrackerNode&>(add(g, "PlanarTracker", "PlanarTracker2"));
+    g.connect(fading, t2, 0);
+    for (int i = 0; i < 4; ++i) t2.setParam(PlanarTrackerNode::cornerParam(i), Panel::corner(i, 1));
+    const TrackResult dim = trackFrames(t2, g.settings(), 1, 10);
+    CHECK(dim.stopped.empty() && closeTo(dim.keys.back().positions[0], Panel::corner(0, 10), 0.05));
+    // The frame before's surface: follows too, drifting a little.
+    t2.setParam("pattern", std::string("every frame"));
+    const TrackResult each = trackFrames(t2, g.settings(), 1, 10);
+    CHECK(each.stopped.empty() && closeTo(each.keys.back().positions[0], Panel::corner(0, 10), 0.2));
+
+    // What it can't do.
+    t2.setParam("corner2", Vec2{40, 90});  // sides crossing
+    CHECK_THROWS(trackFrames(t2, g.settings(), 1, 10), "PlanarTracker2: the corners must go round a four-sided shape");
+    t2.setParam("corner2", Panel::corner(1, 1));
+    t2.setParam("min_score", 1.0);  // nothing real matches perfectly
+    const TrackResult strict = trackFrames(t2, g.settings(), 1, 10);
+    CHECK(strict.keys.size() == 1 && strict.stopped.rfind("frame 2: the surface matched with a score of", 0) == 0 &&
+          strict.stopped.find("below min_score") != std::string::npos);
+    t2.setParam("min_score", 0.8);
+    Node& flat = add(g, "Constant", "Flat");
+    g.connect(flat, t2, 0);
+    CHECK_THROWS(trackFrames(t2, g.settings(), 1, 10), "PlanarTracker2: the surface is flat");
+    g.disconnect(t2, 0);
+    CHECK_THROWS(trackFrames(t2, g.settings(), 1, 10), "PlanarTracker2: nothing to track");
+}
 
 static void testTrackerPoints() {
     Graph g;
@@ -1404,6 +1517,7 @@ int main() {
         testTrackFrames();
         testTrackerMoves();
         testTrackerPoints();
+        testPlanarTracker();
         testAddGrain();
         testDenoise();
         testHomography();
