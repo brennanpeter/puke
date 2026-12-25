@@ -257,9 +257,11 @@ In planned order. Items further down are less settled.
   suggests AddGrain settings) and a recipe for it.
 - Measuring grain in puke_gui (drag a box in the viewer, as for picking
   a color), so artists can match grain without Python or the assistant.
-- Denoise (median, temporal for locked-off plates) and regrain: the
-  plate's own grain (plate minus denoised) put back over the comp, so CG
-  elements look filmed in camera.
+- Done: **Denoise**, spatial (edge-aware: neighbours weighted by how
+  they differ compared with the grain, set from `measure_grain`) or
+  temporal (a median over frames, for locked-off shots), and
+  **regrain** as a recipe with Merge nodes (plate minus denoised, added
+  over the comp).
 
 ### 4. Tracker v2 and corner pinning
 - Two or more points for rotation and scale; four points driving a
@@ -286,8 +288,9 @@ In planned order. Items further down are less settled.
 - Dense motion vectors between frames, with OpenCV (DIS optical flow;
   agreed as a dependency for this). Gives SmartVector-style warping
   (paint or a texture on one frame following tattoos, flags, fabric),
-  retiming that follows motion instead of dissolving, and vector motion
-  blur.
+  retiming that follows motion instead of dissolving, vector motion
+  blur, and temporal denoising of shots that move (frames lined up by
+  their motion before the median).
 
 ### Also, smaller
 - Cancelling `puke_render` and Python renders; built-in nodes checking

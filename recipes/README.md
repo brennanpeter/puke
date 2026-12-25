@@ -18,6 +18,7 @@ checks.
 | [Motion blur on an animated element](motion-blur/recipe.md) | An element animated in the comp, smeared along its path like everything the camera filmed |
 | [Retime and speed ramp](retime/recipe.md) | Slow motion, fast motion and ramps between them, blending or holding frames |
 | [Matching the plate's grain](grain-matching/recipe.md) | Clean elements grained like the footage, measured from the plate |
+| [Denoise and regrain](denoise-regrain/recipe.md) | Comp on a denoised plate, then put the plate's own grain back |
 
 ## The footage
 

@@ -139,7 +139,8 @@ Image AddGrainNode::compute(const RenderContext& ctx, const Box& region, std::sp
         const int c = out.channelIndex(kRgb[k]);
         if (c < 0 || intensity[k] == 0) continue;
         const std::uint64_t stream = mix64(mix64(std::uint64_t(frame)) ^ mix64(std::uint64_t(seed) * 3 + k + 1));
-        const std::vector<float> grain = grainField(region, gaussianTaps(size[k] / 2), stream);
+        // At a proxy scale the grain is as big compared with the picture (and as strong).
+        const std::vector<float> grain = grainField(region, gaussianTaps(size[k] * ctx.scale / 2), stream);
         const float level = float(intensity[k]);
         for (int y = region.y0; y < region.y1; ++y) {
             float* px = out.pixel(region.x0, y);
@@ -153,6 +154,155 @@ Image AddGrainNode::compute(const RenderContext& ctx, const Box& region, std::sp
             }
         }
     }
+    return out;
+}
+
+// --- Denoise
+
+namespace {
+
+// How much a neighbour that differs by d grain-strengths counts:
+// exp(-d^2 / (2 kRange^2)). Grain alone differs by about 1.4 (two pixels'
+// grain), which keeps most of its weight; an edge ten times the grain, none.
+constexpr double kRange = 2.0;
+
+int denoiseRadius(const Node& node, double scale) {
+    const double size = node.numberParam("size", 3);
+    if (!(size >= 0) || size > 20) throw Error(node.name() + ": size must be between 0 and 20 pixels");
+    return size > 0 ? std::max(1, int(std::lround(size * scale))) : 0;
+}
+
+bool temporal(const Node& node) {
+    const std::string method = node.param<std::string>("method", "spatial");
+    if (method != "spatial" && method != "temporal")
+        throw Error(node.name() + ": method must be spatial or temporal, not '" + method + "'");
+    return method == "temporal";
+}
+
+// The input's image at `frame`: the one passed in for the current frame, else inputAt()'s.
+const Image& frameImage(const Node& node, const RenderContext& ctx, std::span<const Image* const> inputs,
+                        double frame) {
+    const Image* image = frame == ctx.frame ? inputs[0] : node.inputAt(0, frame);
+    if (!image) throw Error(node.name() + ": no image for frame " + std::to_string(frame) + " of its input");
+    return *image;
+}
+
+}  // namespace
+
+std::vector<ParamSpec> DenoiseNode::paramSpecs() const {
+    using namespace specs;
+    return {
+        choice("method", {"spatial", "temporal"}, "spatial",
+               "spatial: edge-aware smoothing within each frame; temporal: a median over frames (locked-off shots)"),
+        make("noise", Kind::Color, kNoise,
+             "Spatial: the grain's strength at mid-gray, per channel (measure_grain's AddGrain intensity)", 0, 0.05),
+        make("response", Kind::Double, 0.5, "Spatial: how the grain scales with brightness (as AddGrain's)", 0, 1.5),
+        make("size", Kind::Double, 3.0, "Spatial: how far to look, in pixels", 0, 6),
+        make("frames", Kind::Int, 2, "Temporal: frames either side to take the median over", 1, 5),
+        make("mix", Kind::Double, 1.0, "Blend between input (0) and result (1)"),
+    };
+}
+
+std::vector<double> DenoiseNode::inputFrames(const RenderContext& ctx, int) const {
+    if (!temporal(*this)) return {ctx.frame};
+    const long long n = std::llround(numberParam("frames", 2));
+    if (n < 1 || n > 50) throw Error(name() + ": frames must be between 1 and 50");
+    std::vector<double> out;
+    for (long long k = -n; k <= n; ++k) out.push_back(ctx.frame + double(k));
+    return out;
+}
+
+Box DenoiseNode::inputRegion(const RenderContext& ctx, int, const Box& outputRegion) const {
+    return temporal(*this) ? outputRegion : outputRegion.padded(denoiseRadius(*this, ctx.scale));
+}
+
+ImageInfo DenoiseNode::computeInfo(const RenderContext&, std::span<const ImageInfo* const> inputs) const {
+    temporal(*this);  // checks the method
+    return *inputs[0];
+}
+
+Image DenoiseNode::compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const {
+    const float mix = float(numberParam("mix", 1.0));
+    const Image& src = *inputs[0];
+    Image out(region, src.channels());
+    for (int y = region.y0; y < region.y1; ++y)
+        for (int x = region.x0; x < region.x1; ++x)
+            for (int c = 0; c < out.numChannels(); ++c) out.pixel(x, y)[c] = src.at(x, y, c);
+    int rgb[3];
+    for (int k = 0; k < 3; ++k) rgb[k] = out.channelIndex(kRgb[k]);
+
+    if (temporal(*this)) {
+        const std::vector<double> frames = inputFrames(ctx, 0);
+        std::vector<const Image*> images;
+        for (double f : frames) images.push_back(&frameImage(*this, ctx, inputs, f));
+        std::vector<int> from(images.size());
+        std::vector<float> values(images.size());
+        for (int k = 0; k < 3; ++k) {
+            if (rgb[k] < 0) continue;
+            for (std::size_t i = 0; i < images.size(); ++i) from[i] = images[i]->channelIndex(kRgb[k]);
+            for (int y = region.y0; y < region.y1; ++y)
+                for (int x = region.x0; x < region.x1; ++x) {
+                    for (std::size_t i = 0; i < images.size(); ++i)
+                        values[i] = from[i] >= 0 ? images[i]->at(x, y, from[i]) : 0.0f;
+                    auto mid = values.begin() + values.size() / 2;
+                    std::nth_element(values.begin(), mid, values.end());
+                    float& px = out.pixel(x, y)[rgb[k]];
+                    px += (*mid - px) * mix;
+                }
+        }
+        return out;
+    }
+
+    const int r = denoiseRadius(*this, ctx.scale);
+    const Color noise = colorOr(*this, "noise", kNoise);
+    const double response = numberParam("response", 0.5);
+    if (!std::isfinite(response)) throw Error(name() + ": response must be a number");
+    std::vector<int> used;  // channels to denoise: present, with some noise
+    std::vector<double> level;
+    for (int k = 0; k < 3; ++k) {
+        if (!(noise[k] >= 0)) throw Error(name() + ": noise can't be negative");
+        if (rgb[k] >= 0 && noise[k] > 0) used.push_back(k), level.push_back(noise[k]);
+    }
+    if (r == 0 || used.empty()) return out;
+
+    // Spatial weights: a gaussian falling to about 0.1 at the edge of the window.
+    std::vector<float> spatial(std::size_t(2 * r + 1) * (2 * r + 1));
+    const double sigma = r / 2.0 + 0.25;
+    for (int dy = -r; dy <= r; ++dy)
+        for (int dx = -r; dx <= r; ++dx)
+            spatial[std::size_t(dy + r) * (2 * r + 1) + dx + r] = float(std::exp(-(dx * dx + dy * dy) / (2 * sigma * sigma)));
+    const int nu = int(used.size());
+    const int si[3] = {nu > 0 ? src.channelIndex(kRgb[used[0]]) : -1, nu > 1 ? src.channelIndex(kRgb[used[1]]) : -1,
+                       nu > 2 ? src.channelIndex(kRgb[used[2]]) : -1};
+    for (int y = region.y0; y < region.y1; ++y)
+        for (int x = region.x0; x < region.x1; ++x) {
+            float centre[3], inv[3];
+            for (int u = 0; u < nu; ++u) {
+                centre[u] = src.at(x, y, si[u]);
+                const double strength =
+                    level[u] * (response == 0 ? 1.0 : std::pow(std::max(double(centre[u]), 0.0) / 0.18, response));
+                // How many grain-strengths a difference is, squared and spread over the channels, for the weight.
+                inv[u] = float(1.0 / (std::max(strength, 1e-6) * std::max(strength, 1e-6) * kRange * kRange * 2 * nu));
+            }
+            double sum[3] = {0, 0, 0}, total = 0;
+            for (int dy = -r; dy <= r; ++dy)
+                for (int dx = -r; dx <= r; ++dx) {
+                    float v[3], d2 = 0;
+                    for (int u = 0; u < nu; ++u) {
+                        v[u] = src.at(x + dx, y + dy, si[u]);
+                        const float diff = v[u] - centre[u];
+                        d2 += diff * diff * inv[u];
+                    }
+                    const double w = spatial[std::size_t(dy + r) * (2 * r + 1) + dx + r] * std::exp(-double(d2));
+                    total += w;
+                    for (int u = 0; u < nu; ++u) sum[u] += w * v[u];
+                }
+            float* px = out.pixel(x, y);
+            for (int u = 0; u < nu; ++u) {
+                float& p = px[rgb[used[u]]];
+                p += (float(sum[u] / total) - p) * mix;
+            }
+        }
     return out;
 }
 

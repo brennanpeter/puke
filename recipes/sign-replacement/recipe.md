@@ -138,7 +138,8 @@ bricks, and its edges should be as soft and as smeared as the wall's.
   with a Roto) instead of a drawn sign, match-moved the same way.
 - **Grain**: a drawn sign is clean; real footage has grain. On a soft,
   bright plate like this one it barely shows, but on a darker or sharper
-  one it does (coming in puke: AddGrain).
+  one it does: add AddGrain before the merge (see "Matching the plate's
+  grain").
 - **Light that changes** during the shot (clouds, a passing shadow):
   key MatchLight's multiply.
 - **Signs in perspective** need a corner pin (on puke's roadmap).

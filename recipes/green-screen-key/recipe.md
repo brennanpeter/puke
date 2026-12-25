@@ -128,7 +128,8 @@ fade out, without a green or dark outline.
 - **Match the color**: a Grade on the despilled plate, so the actor's
   blacks and overall tint sit in the background's light.
 - **Grain**: a soft edge mixes plate grain with a clean background; the
-  background needs matching grain (coming in puke: AddGrain).
+  background needs matching grain (see "Matching the plate's grain" and
+  "Denoise and regrain").
 - **Core and edge mattes**: for a difficult screen, key twice: a hard
   key for the solid middle, a gentle one for the edges, combined with
   Merge `max`.
