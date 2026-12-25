@@ -1,0 +1,172 @@
+{
+  "format": "puke",
+  "version": 1,
+  "settings": {
+    "first_frame": 796,
+    "last_frame": 819,
+    "fps": 24.0,
+    "format": {
+      "width": 1920,
+      "height": 1012
+    }
+  },
+  "nodes": [
+    {
+      "name": "Plate",
+      "type": "Read",
+      "inputs": [],
+      "params": {
+        "file": "../footage/01_1a/01_1a_#####.exr",
+        "first": 796,
+        "last": 819
+      },
+      "position": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "Blank",
+      "type": "Constant",
+      "inputs": [],
+      "params": {},
+      "position": [
+        300.0,
+        0.0
+      ]
+    },
+    {
+      "name": "DroneArms",
+      "type": "Roto",
+      "inputs": [
+        "Blank"
+      ],
+      "params": {
+        "color": [
+          0.04,
+          0.04,
+          0.045,
+          1.0
+        ],
+        "output": "rgba",
+        "shape": "M 915 196 L 1005 196 L 1005 201 L 915 201 Z"
+      },
+      "position": [
+        300.0,
+        100.0
+      ]
+    },
+    {
+      "name": "DroneBody",
+      "type": "Roto",
+      "inputs": [
+        "DroneArms"
+      ],
+      "params": {
+        "color": [
+          0.05,
+          0.05,
+          0.06,
+          1.0
+        ],
+        "output": "rgba",
+        "shape": "M 936 200 C 936 195 947 191 960 191 C 973 191 984 195 984 200 C 984 205 973 209 960 209 C 947 209 936 205 936 200 Z"
+      },
+      "position": [
+        300.0,
+        200.0
+      ]
+    },
+    {
+      "name": "DroneRotors",
+      "type": "Roto",
+      "inputs": [
+        "DroneBody"
+      ],
+      "params": {
+        "color": [
+          0.08,
+          0.08,
+          0.09,
+          1.0
+        ],
+        "opacity": 0.8,
+        "output": "rgba",
+        "shape": "M 898 193 C 898 191 906 190 915 190 C 924 190 932 191 932 193 C 932 195 924 196 915 196 C 906 196 898 195 898 193 Z M 988 193 C 988 191 996 190 1005 190 C 1014 190 1022 191 1022 193 C 1022 195 1014 196 1005 196 C 996 196 988 195 988 193 Z"
+      },
+      "position": [
+        300.0,
+        300.0
+      ]
+    },
+    {
+      "name": "Fly",
+      "type": "Transform",
+      "inputs": [
+        "DroneRotors"
+      ],
+      "params": {
+        "center": [
+          960.0,
+          200.0
+        ],
+        "filter": "bilinear",
+        "scale": [
+          1.5,
+          1.5
+        ],
+        "translate": {
+          "curve": [
+            [
+              796,
+              [
+                -700.0,
+                40.0
+              ],
+              "linear"
+            ],
+            [
+              819,
+              [
+                700.0,
+                -30.0
+              ]
+            ]
+          ]
+        }
+      },
+      "position": [
+        300.0,
+        400.0
+      ]
+    },
+    {
+      "name": "MotionBlur",
+      "type": "TimeBlur",
+      "inputs": [
+        "Fly"
+      ],
+      "params": {
+        "samples": 24,
+        "shutter": 0.5
+      },
+      "position": [
+        300.0,
+        500.0
+      ]
+    },
+    {
+      "name": "Comp",
+      "type": "Merge",
+      "inputs": [
+        "Plate",
+        "MotionBlur"
+      ],
+      "params": {},
+      "position": [
+        0.0,
+        600.0
+      ]
+    }
+  ]
+}
