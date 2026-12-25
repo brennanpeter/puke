@@ -13,6 +13,7 @@ checks.
 | Recipe | What it does |
 | --- | --- |
 | [Green screen key and despill](green-screen-key/recipe.md) | An actor off a green screen and over a new background, keeping hair detail and losing the spill |
+| [Glow](glow/recipe.md) | Bright lights blooming into the air around them |
 
 ## The footage
 

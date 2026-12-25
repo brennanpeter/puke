@@ -1,0 +1,138 @@
+{
+  "format": "puke",
+  "version": 1,
+  "settings": {
+    "first_frame": 200,
+    "last_frame": 223,
+    "fps": 24.0,
+    "format": {
+      "width": 1920,
+      "height": 1012
+    }
+  },
+  "nodes": [
+    {
+      "name": "Plate",
+      "type": "Read",
+      "inputs": [],
+      "params": {
+        "file": "../footage/04_4a/04_4a_#####.exr",
+        "first": 200,
+        "last": 223
+      },
+      "position": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "Highlights",
+      "type": "Grade",
+      "inputs": [
+        "Plate"
+      ],
+      "params": {
+        "blackpoint": [
+          1.0,
+          1.0,
+          1.0,
+          0.0
+        ],
+        "whitepoint": [
+          2.0,
+          2.0,
+          2.0,
+          1.0
+        ]
+      },
+      "position": [
+        250.0,
+        120.0
+      ]
+    },
+    {
+      "name": "GlowTight",
+      "type": "Blur",
+      "inputs": [
+        "Highlights"
+      ],
+      "params": {
+        "size": [
+          15.0,
+          15.0
+        ]
+      },
+      "position": [
+        150.0,
+        240.0
+      ]
+    },
+    {
+      "name": "GlowWide",
+      "type": "Blur",
+      "inputs": [
+        "Highlights"
+      ],
+      "params": {
+        "size": [
+          150.0,
+          150.0
+        ]
+      },
+      "position": [
+        350.0,
+        240.0
+      ]
+    },
+    {
+      "name": "GlowLayers",
+      "type": "Merge",
+      "inputs": [
+        "GlowTight",
+        "GlowWide"
+      ],
+      "params": {
+        "operation": "plus"
+      },
+      "position": [
+        250.0,
+        360.0
+      ]
+    },
+    {
+      "name": "GlowLevel",
+      "type": "Grade",
+      "inputs": [
+        "GlowLayers"
+      ],
+      "params": {
+        "multiply": [
+          0.6,
+          0.6,
+          0.6,
+          1.0
+        ]
+      },
+      "position": [
+        250.0,
+        480.0
+      ]
+    },
+    {
+      "name": "Comp",
+      "type": "Merge",
+      "inputs": [
+        "Plate",
+        "GlowLevel"
+      ],
+      "params": {
+        "bbox": "B",
+        "operation": "plus"
+      },
+      "position": [
+        0.0,
+        600.0
+      ]
+    }
+  ]
+}
