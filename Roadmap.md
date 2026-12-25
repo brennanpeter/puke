@@ -303,6 +303,10 @@ In planned order. Items further down are less settled.
 - Nodes written in Python (needs GIL handling around compute()).
 - puke's own camera solver, if importing Blender's turns out not to be
   enough.
+- The assistant opening a recipe's example comp (as an untitled project,
+  footage paths made absolute so saving can't overwrite the example), or
+  bringing its nodes in beside the artist's own comp. For now it teaches
+  from `read_recipe`, building the recipe in the artist's comp.
 - Look at Natron (open source, OFX-based, modeled on Nuke) for ideas and
   pitfalls.
 
