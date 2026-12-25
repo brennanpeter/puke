@@ -264,9 +264,14 @@ In planned order. Items further down are less settled.
   over the comp).
 
 ### 4. Tracker v2 and corner pinning
-- Two or more points for rotation and scale; four points driving a
-  CornerPin node, for sign and screen replacement. A pattern that updates
-  as it goes, with drift. Then a planar tracker (a whole surface).
+- Done: **CornerPin** (a perspective warp taking four points to four
+  others; unset corners are the input's; its corners dragged in the
+  viewer).
+- Tracker v2: up to four points; rotation and scale from two; a button
+  (and an MCP tool) that makes a CornerPin from four tracks, keyed. A
+  pattern that updates as it goes, with drift. Then a planar tracker (a
+  whole surface).
+- A recipe replacing a sign or screen seen in perspective.
 - Fix the viewer drawing the track in the input's space on a stabilized
   or match-moved view (Known gaps).
 
@@ -329,8 +334,9 @@ Smaller items already marked in the code:
   between bands), so with as many threads as bands every band still
   opens its file (`ReadNode.cpp`).
 - **Read**: deep images aren't supported yet (`ReadNode.cpp`).
-- **Transform**: downscaling by more than about 2× aliases, because the
-  filter doesn't widen (`TransformNode.h`).
+- **Transform** and **CornerPin**: shrinking by more than about 2×
+  aliases (in CornerPin, the far side of a steep angle), because the
+  filter doesn't widen (`TransformNode.h`, `Resample.h`).
 - **Blur**: a gaussian is an exact convolution, so its cost grows with
   the size: on the Tears of Steel plate, 400 pixels both ways takes about
   100 ms, 800 pixels 230 ms (a box blur is a sliding sum: 35 ms at 400).

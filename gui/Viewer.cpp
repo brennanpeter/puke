@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "Document.h"
+#include "CornerPinTool.h"
 #include "RotoTool.h"
 #include "TrackerTool.h"
 #include "puke/color/ColorConfig.h"
@@ -526,6 +527,8 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
     connect(&doc_, &Document::selectionChanged, draw, [this, draw] { draw->setVisible(roto_->node() != nullptr); });
     tracker_ = new TrackerTool(doc_, this);
     canvas_->addTool(tracker_);
+    cornerPin_ = new CornerPinTool(doc_, this);
+    canvas_->addTool(cornerPin_);
     auto showTracking = [this, trackBack, trackForward, trackStop, trackStatus] {
         const bool tracking = tracker_->tracking();
         const bool shown = tracking || tracker_->node();

@@ -1,6 +1,6 @@
 // Crop, Reformat, Shuffle, Premult/Unpremult, Blur, Keyer, Despill, the
 // time nodes (TimeOffset, FrameHold, FrameBlend, TimeBlur), Tracker,
-// AddGrain and Denoise.
+// AddGrain, Denoise and CornerPin.
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +10,7 @@
 #include "TestUtil.h"
 #include "puke/engine/Engine.h"
 #include "puke/graph/Graph.h"
+#include "puke/core/Homography.h"
 #include "puke/nodes/BlurNode.h"
 #include "puke/nodes/GrainNodes.h"
 #include "puke/nodes/Registry.h"
@@ -1167,6 +1168,97 @@ static void testDenoise() {
     CHECK_THROWS(Engine().render(dn, ctx, box), "Denoise1: noise can't be negative");
 }
 
+static void testHomography() {
+    const Homography::Quad square{{{0, 0}, {100, 0}, {100, 100}, {0, 100}}};
+    const Homography::Quad seen{{{10, 20}, {90, 10}, {120, 110}, {-5, 80}}};
+    const auto H = Homography::fromQuads(square, seen);
+    CHECK(H.has_value());
+    for (int i = 0; i < 4; ++i) {  // each corner where it was asked to go
+        const auto p = H->apply(square[i][0], square[i][1]);
+        CHECK(p && std::fabs((*p)[0] - seen[i][0]) < 1e-9 && std::fabs((*p)[1] - seen[i][1]) < 1e-9);
+    }
+    const auto back = Homography::fromQuads(seen, square);  // and back again
+    const auto mid = H->apply(30, 60);
+    const auto round = back->apply((*mid)[0], (*mid)[1]);
+    CHECK(round && std::fabs((*round)[0] - 30) < 1e-9 && std::fabs((*round)[1] - 60) < 1e-9);
+    CHECK(Homography::fromQuads(square, square)->isIdentity());
+    // Not four-sided shapes: three corners in a line, sides crossing.
+    CHECK(!Homography::fromQuads(square, {{{0, 0}, {50, 0}, {100, 0}, {0, 100}}}));
+    CHECK(!Homography::fromQuads(square, {{{0, 0}, {100, 100}, {100, 0}, {0, 100}}}));
+    // A steep view: points beyond its horizon have no place, nor bounds.
+    const auto steep = Homography::fromQuads(square, {{{40, 0}, {60, 0}, {100, 100}, {0, 100}}});
+    // (Its width shrinks towards the top, so beyond y = 125 the square's plane would be behind the camera.)
+    CHECK(steep && steep->apply(50, 50) && steep->apply(50, -1000) && !steep->apply(50, 200));
+    CHECK(!steep->mapBounds(Box{0, 0, 100, 200}) && steep->mapBounds(Box{0, 0, 100, 100}));
+}
+
+static void testCornerPin() {
+    Graph g;
+    // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
+    const Box frame{0, 0, 64, 48};
+    auto& src = g.create<SourceNode>("Src", frame, ChannelList{"R", "A"},
+                                     [](int x, int y, int c) { return c == 1 ? 1.0f : float(x + 100 * y); }, frame);
+    Node& pin = add(g, "CornerPin", "CornerPin1");
+    g.connect(src, pin, 0);
+    pin.setParam("filter", std::string("bilinear"));
+
+    // Nothing set: the input as it is.
+    Image same = renderChecked(pin);
+    CHECK(same.region() == frame && same.pixel(10, 20)[0] == 2010.0f);
+
+    // Corners moved by a whole number of pixels: a translation.
+    const Vec2 corners[4] = {{0, 0}, {64, 0}, {64, 48}, {0, 48}};
+    for (int i = 0; i < 4; ++i) pin.setParam("to" + std::to_string(i + 1), Vec2{corners[i][0] + 5, corners[i][1] + 3});
+    Image moved = renderChecked(pin);
+    CHECK((moved.region() == Box{4, 2, 70, 52}));  // grown a pixel for the filter
+    CHECK_NEAR(moved.pixel(15, 23)[0], 2010.0);
+
+    // In perspective: each output pixel shows the input where the map takes it back to.
+    const Homography::Quad to{{{6, 4}, {58, 9}, {50, 44}, {12, 40}}};
+    for (int i = 0; i < 4; ++i) pin.setParam("to" + std::to_string(i + 1), Vec2{to[i][0], to[i][1]});
+    const Image warped = renderChecked(pin);
+    const auto back = Homography::fromQuads(to, {{{0, 0}, {64, 0}, {64, 48}, {0, 48}}});
+    bool exact = true;
+    for (auto [x, y] : {std::pair{20, 15}, std::pair{40, 30}, std::pair{15, 35}, std::pair{50, 12}}) {
+        const auto p = back->apply(x + 0.5, y + 0.5);
+        const double want = ((*p)[0] - 0.5) + 100 * ((*p)[1] - 0.5);
+        exact = exact && std::fabs(warped.pixel(x, y)[0] - want) < 0.05 && std::fabs(warped.pixel(x, y)[1] - 1) < 1e-5;
+    }
+    CHECK(exact);
+    CHECK(warped.region().x0 >= 4 && warped.region().x1 <= 60 && warped.region().y1 <= 46);
+    CHECK(Engine().render(pin, {}, Box{1, 46, 2, 47}).pixel(1, 46)[1] == 0.0f);  // outside the shape: nothing
+
+    // from set too: those input points go to the to points. Here the
+    // square 10..30 is stretched over the whole frame.
+    auto gradientAt = [](double u, double v) { return (u - 0.5) + 100 * (v - 0.5); };
+    pin.setParam("from1", Vec2{10, 10});
+    pin.setParam("from2", Vec2{30, 10});
+    pin.setParam("from3", Vec2{30, 30});
+    pin.setParam("from4", Vec2{10, 30});
+    for (int i = 0; i < 4; ++i) pin.setParam("to" + std::to_string(i + 1), Vec2{corners[i][0], corners[i][1]});
+    CHECK_NEAR(renderChecked(pin).pixel(32, 24)[0], gradientAt(10 + 32.5 / 64 * 20, 10 + 24.5 / 48 * 20));
+    // invert: the other way round, the whole frame squeezed into the square.
+    pin.setParam("invert", true);
+    CHECK_NEAR(renderChecked(pin).pixel(20, 20)[0], gradientAt((20.5 - 10) / 20 * 64, (20.5 - 10) / 20 * 48));
+    pin.setParam("invert", false);
+    for (int i = 0; i < 4; ++i) pin.clearParam("from" + std::to_string(i + 1));
+
+    // At a proxy scale, the corners are in full-size pixels.
+    Node& flat = add(g, "Constant", "Flat");
+    flat.setParam("color", Color{1, 1, 1, 1});
+    flat.setParam("format", std::string("custom"));
+    flat.setParam("size", Vec2{64, 48});
+    g.connect(flat, pin, 0);
+    for (int i = 0; i < 4; ++i) pin.setParam("to" + std::to_string(i + 1), Vec2{corners[i][0] + 10, corners[i][1] + 6});
+    RenderContext half;
+    half.scale = 0.5;
+    CHECK((Engine().info(pin, half).dataWindow == Box{4, 2, 38, 28}));  // 5..37 by 3..27, and a pixel for the filter
+    g.connect(src, pin, 0);
+
+    pin.setParam("to2", Vec2{0, 48});  // crossing sides
+    CHECK_THROWS(Engine().render(pin, {}, frame), "CornerPin1: the corners must make a four-sided shape");
+}
+
 int main() {
     try {
         testCrop();
@@ -1189,6 +1281,8 @@ int main() {
         testTrackerMoves();
         testAddGrain();
         testDenoise();
+        testHomography();
+        testCornerPin();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

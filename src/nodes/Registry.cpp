@@ -6,6 +6,7 @@
 #include "puke/nodes/BackdropNode.h"
 #include "puke/nodes/ColorSpaceNode.h"
 #include "puke/nodes/ConstantNode.h"
+#include "puke/nodes/CornerPinNode.h"
 #include "puke/nodes/DespillNode.h"
 #include "puke/nodes/GrainNodes.h"
 #include "puke/nodes/KeyerNode.h"
@@ -42,6 +43,7 @@ const std::map<std::string, Factory>& registry() {
         {"Blur", make<BlurNode>()},
         {"ColorSpace", make<ColorSpaceNode>()},
         {"Constant", make<ConstantNode>()},
+        {"CornerPin", make<CornerPinNode>()},
         {"Crop", make<CropNode>()},
         {"Denoise", make<DenoiseNode>()},
         {"Despill", make<DespillNode>()},
