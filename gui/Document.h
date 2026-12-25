@@ -15,7 +15,7 @@
 #include "puke/graph/Graph.h"
 
 namespace puke {
-class TrackerNode;
+class TrackingNode;
 }
 
 namespace pukegui {
@@ -68,10 +68,10 @@ public:
     // "ofx:<id>"), named Type1, Type2... If `upstream` is given, its output
     // feeds the new node's first input. Throws puke::Error.
     puke::Node& createNode(const std::string& type, QPointF position, puke::Node* upstream = nullptr);
-    // A new CornerPin that follows `tracker`'s four tracks (see
+    // A new CornerPin that follows `tracker`'s four tracks or corners (see
     // puke::cornerPinFromTracker), beside it in the graph, as one undo
     // step. Throws puke::Error unless the tracker has four points.
-    puke::Node& cornerPinFromTracker(const puke::TrackerNode& tracker);
+    puke::Node& cornerPinFromTracker(const puke::TrackingNode& tracker);
     // Feeds `source` into `target`'s input (replacing what was there).
     // Throws puke::Error (e.g. for a cycle).
     void connectNodes(puke::Node& source, puke::Node& target, int input);

@@ -8,6 +8,7 @@
 #include "Specs.h"
 #include "puke/engine/Engine.h"
 #include "puke/engine/Snapshot.h"
+#include "puke/nodes/PlanarTrackerNode.h"
 
 namespace puke {
 
@@ -158,7 +159,7 @@ std::optional<PatternMatch> findPattern(const Image& a, Vec2 from, const Image& 
     return m;
 }
 
-TrackPlan planTrack(const TrackerNode& tracker, int first, int last) {
+TrackPlan planTrack(const TrackingNode& tracker, int first, int last) {
     const Node* input = tracker.input(0);
     if (!input) throw Error(tracker.name() + ": nothing to track: its input isn't connected");
     auto value = [&](const std::string& key) { return tracker.valueAt(key, first); };
@@ -170,27 +171,34 @@ TrackPlan planTrack(const TrackerNode& tracker, int first, int last) {
     plan.name = tracker.name();
     plan.first = first;
     plan.last = last;
+    plan.planar = dynamic_cast<const PlanarTrackerNode*>(&tracker) != nullptr;
     for (int i = 0, n = tracker.points(first); i < n; ++i) {
-        const auto at = value(TrackerNode::trackParam(i));
-        plan.starts.push_back(at ? asVec2(*at, tracker.name() + ": " + TrackerNode::trackParam(i)) : Vec2{0, 0});
+        const std::string key = tracker.pointParam(i);
+        const auto at = value(key);
+        plan.starts.push_back(at ? asVec2(*at, tracker.name() + ": " + key) : Vec2{0, 0});
     }
-    plan.patternSize = static_cast<int>(std::lround(number("pattern_size", 25)));
-    plan.searchSize = static_cast<int>(std::lround(number("search_size", 75)));
     plan.minScore = number("min_score", 0.8);
     const auto pattern = value("pattern");
     const std::string* p = pattern ? std::get_if<std::string>(&*pattern) : nullptr;
     if (p && *p != "first frame" && *p != "every frame")
         throw Error(tracker.name() + ": pattern must be first frame or every frame, not '" + *p + "'");
     plan.everyFrame = p && *p == "every frame";
-    if (plan.patternSize < 3) throw Error(tracker.name() + ": pattern_size must be at least 3");
-    if (plan.searchSize <= plan.patternSize + 1)
-        throw Error(tracker.name() + ": search_size must be bigger than pattern_size");
+    if (plan.planar) {
+        checkSurface(tracker.name(), plan.starts);
+    } else {
+        plan.patternSize = static_cast<int>(std::lround(number("pattern_size", 25)));
+        plan.searchSize = static_cast<int>(std::lround(number("search_size", 75)));
+        if (plan.patternSize < 3) throw Error(tracker.name() + ": pattern_size must be at least 3");
+        if (plan.searchSize <= plan.patternSize + 1)
+            throw Error(tracker.name() + ": search_size must be bigger than pattern_size");
+    }
     plan.input = std::make_shared<const Snapshot>(Snapshot::of(*input));
     return plan;
 }
 
 TrackResult runTrack(const TrackPlan& plan, const ProjectSettings& project, const std::atomic<bool>* cancel,
                      const std::function<void(const TrackKey&)>& progress) {
+    if (plan.planar) return trackSurface(plan, project, cancel, progress);
     const int first = plan.first, last = plan.last;
     const std::size_t n = plan.starts.size();
     TrackResult result;
@@ -253,16 +261,16 @@ TrackResult runTrack(const TrackPlan& plan, const ProjectSettings& project, cons
     return result;
 }
 
-TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& project, int first, int last,
+TrackResult trackFrames(const TrackingNode& tracker, const ProjectSettings& project, int first, int last,
                         const std::atomic<bool>* cancel, const std::function<void(const TrackKey&)>& progress) {
     return runTrack(planTrack(tracker, first, last), project, cancel, progress);
 }
 
-std::vector<std::pair<std::string, Curve>> trackedCurves(const TrackerNode& tracker, const TrackResult& result) {
+std::vector<std::pair<std::string, Curve>> trackedCurves(const TrackingNode& tracker, const TrackResult& result) {
     std::vector<std::pair<std::string, Curve>> out;
     const std::size_t n = result.keys.empty() ? 0 : result.keys[0].positions.size();
     for (std::size_t i = 0; i < n; ++i) {
-        const std::string key = TrackerNode::trackParam(int(i));
+        const std::string key = tracker.pointParam(int(i));
         Curve c = tracker.curve(key) ? *tracker.curve(key) : Curve{};
         for (const TrackKey& k : result.keys) c.setKey(k.frame, k.positions[i], Curve::Interp::Linear);
         out.emplace_back(key, std::move(c));
@@ -270,14 +278,14 @@ std::vector<std::pair<std::string, Curve>> trackedCurves(const TrackerNode& trac
     return out;
 }
 
-CornerPinKeys cornerPinFromTracker(const TrackerNode& tracker) {
+CornerPinKeys cornerPinFromTracker(const TrackingNode& tracker) {
     const double ref = std::round(tracker.numberParam("reference_frame", 1));
     if (tracker.points(ref) != 4)
         throw Error(tracker.name() + ": a corner pin needs four points (points is " + std::to_string(tracker.points(ref)) +
                     ")");
     CornerPinKeys out;
     for (int i = 0; i < 4; ++i) {
-        const std::string key = TrackerNode::trackParam(i);
+        const std::string key = tracker.pointParam(i);
         const auto at = tracker.valueAt(key, ref);
         out.from[i] = at ? asVec2(*at, tracker.name() + ": " + key) : Vec2{0, 0};
         if (const Curve* c = tracker.curve(key)) out.to[i] = *c;

@@ -100,6 +100,13 @@ def default_socket() -> str:
     return f"/tmp/puke-{os.environ.get('USER') or os.getuid()}.sock"
 
 
+def point_param(node_type: str, i: int) -> str:
+    """A Tracker's or PlanarTracker's point i's parameter (TrackingNode::pointParam)."""
+    if node_type == "PlanarTracker":
+        return f"corner{i + 1}"
+    return "track" if i == 0 else f"track{i + 1}"
+
+
 class LocalBackend:
     """A project of the server's own, in memory: edits with undo history."""
 
@@ -191,14 +198,14 @@ class LocalBackend:
         self._edit(go)
 
     def make_corner_pin(self, tracker, name) -> str:
-        """A CornerPin following a four-point Tracker, as puke_gui's makes it
-        (Document::cornerPinFromTracker): from the tracks on its reference
-        frame, to the tracks."""
+        """A CornerPin following a four-point Tracker or a PlanarTracker, as
+        puke_gui's makes it (Document::cornerPinFromTracker): from the tracks
+        or corners on its reference frame, to the tracks or corners."""
 
         def go():
             t = self.node(tracker)
-            if t.type != "Tracker":
-                raise ValueError(f"{tracker} is a {t.type}, not a Tracker")
+            if t.type not in ("Tracker", "PlanarTracker"):
+                raise ValueError(f"{tracker} is a {t.type}, not a Tracker or PlanarTracker")
 
             def value(key, frame, default):
                 try:
@@ -207,12 +214,12 @@ class LocalBackend:
                     return default
 
             ref = round(value("reference_frame", 0, 1))
-            points = round(value("points", ref, 1))
+            points = 4 if t.type == "PlanarTracker" else round(value("points", ref, 1))
             if points != 4:
                 raise ValueError(f"{tracker}: a corner pin needs four points (points is {points})")
             pin = self.graph.create("CornerPin", name)
             for i in range(4):
-                key = "track" if i == 0 else f"track{i + 1}"
+                key = point_param(t.type, i)
                 at = value(key, ref, (0.0, 0.0))
                 pin[f"from{i + 1}"] = at
                 if t.animated(key):
@@ -679,19 +686,21 @@ def build_server(session: Session) -> MCPServer:
 
     @mcp.tool()
     def track(node: str, first_frame: int, last_frame: int) -> dict[str, Any]:
-        """Tracker nodes: follows the tracked features (`points` of them: track, track2...) from first_frame
-        to last_frame (either way), starting from their positions at first_frame, and keys them on every
-        frame tracked. Set them on first_frame first (corners or spots with detail around them; for a
-        corner pin, four on one flat surface, no three in a line: its corners going round, top left, top
-        right, bottom right, bottom left, or markers anywhere on it). Says where and why it stopped if it
-        couldn't follow them all the way."""
+        """Tracker and PlanarTracker nodes: follows a Tracker's features (`points` of them: track,
+        track2...), or a PlanarTracker's surface (corner1..corner4), from first_frame to last_frame (either
+        way), starting from where they are at first_frame, and keys them on every frame tracked. Set them on
+        first_frame first. Tracker: corners or spots with detail around them; for a corner pin, four on one
+        flat surface, no three in a line: its corners going round, top left, top right, bottom right,
+        bottom left, or markers anywhere on it. PlanarTracker: the surface's corners going round, with only
+        the surface inside them (they can be inside its edges); it follows every pixel inside, so it copes
+        with little detail, turning and corners off the frame. Says where and why it stopped if it couldn't
+        follow them all the way."""
         n = s.node(node)
-        if n.type != "Tracker":
-            raise ValueError(f"{node} is a {n.type}; only Tracker nodes track")
+        if n.type not in ("Tracker", "PlanarTracker"):
+            raise ValueError(f"{node} is a {n.type}; only Tracker and PlanarTracker nodes track")
         r = n.track(first_frame, last_frame, apply=False)  # on this server's copy; keyed through the backend
-        points = len(r["keys"][0][1]) if r["keys"] else 0
-        curves = {("track" if i == 0 else f"track{i + 1}"): [[f, list(ps[i])] for f, ps, _ in r["keys"]]
-                  for i in range(points)}
+        points = len(r["params"])
+        curves = {key: [[f, list(ps[i])] for f, ps, _ in r["keys"]] for i, key in enumerate(r["params"])}
         if curves:
             s.backend.set_curves(node, curves, "linear")  # one undo step
         scores = [score for _, _, score in r["keys"][1:]]
@@ -705,10 +714,11 @@ def build_server(session: Session) -> MCPServer:
 
     @mcp.tool()
     def make_corner_pin(tracker: str, name: str | None = None) -> dict[str, Any]:
-        """Makes a CornerPin that follows a four-point Tracker's tracks: its from corners are the tracks on
-        the Tracker's reference_frame, its to corners the tracks, keyed on every frame. Connect what it
-        should move (an image placed as it should look on the reference frame) to its input, or set its
-        from corners to that image's corners instead. invert on the CornerPin stabilizes instead."""
+        """Makes a CornerPin that follows a four-point Tracker's tracks or a PlanarTracker's corners: its from
+        corners are the tracks or corners on the tracker's reference_frame, its to corners the tracks or
+        corners, keyed on every frame. Connect what it should move (an image placed as it should look on the
+        reference frame) to its input, or set its from corners to that image's corners instead. invert on
+        the CornerPin stabilizes instead."""
         return summarize(s.node(s.backend.make_corner_pin(tracker, name)))
 
     @mcp.tool()

@@ -1229,6 +1229,101 @@ int main(int argc, char** argv) {
             doc.setSettings(settingsBefore);
         }
 
+        // --- A PlanarTracker: its corners dragged in the viewer, tracked,
+        // and a CornerPin made from them.
+        {
+            QUndoStack& undo = doc.undoStack();
+            const puke::ProjectSettings settingsBefore = doc.settings();
+            puke::ProjectSettings range = settingsBefore;
+            range.firstFrame = 1001;
+            range.lastFrame = 1009;
+            doc.setSettings(range);
+            doc.setFrame(1001);
+
+            // A grainy (textured) frame moving 1 pixel right and half a pixel down a frame.
+            puke::Node& bg = doc.createNode("Constant", {1600, 0});
+            doc.setParam(bg, "color", puke::Color{0.5, 0.5, 0.5, 1});
+            puke::Node& grain = doc.createNode("AddGrain", {1600, 50}, &bg);
+            doc.setParam(grain, "size", puke::Color{4, 4, 4, 0});
+            doc.setParam(grain, "intensity", puke::Color{0.3, 0.3, 0.3, 0});
+            puke::Node& still = doc.createNode("FrameHold", {1600, 100}, &grain);
+            puke::Node& move = doc.createNode("Transform", {1600, 150}, &still);
+            puke::Curve slide;
+            slide.setKey(1001, puke::Vec2{0, 0}, puke::Curve::Interp::Linear);
+            slide.setKey(1009, puke::Vec2{8, 4}, puke::Curve::Interp::Linear);
+            doc.editCurve(move, "translate", slide, "Slide");
+
+            // A new one starts on this frame, its corners a rectangle in the
+            // middle of its input; the Track and CornerPin buttons show.
+            TrackerTool* tool = viewer.trackerTool();
+            auto* forward = find<QToolButton>(viewer, "trackForward");
+            auto* status = find<QLabel>(viewer, "trackStatus");
+            auto* pinButton = find<QToolButton>(viewer, "trackCornerPin");
+            puke::Node& planar = doc.createNode("PlanarTracker", {1600, 200}, &move);
+            const puke::Box f = puke::Engine().info(move, doc.settings().context(1001)).displayWindow;
+            CHECK(planar.param<int>("reference_frame", 0) == 1001);
+            CHECK((planar.param<puke::Vec2>("corner3", {}) ==
+                   puke::Vec2{f.x1 - f.width() / 4.0, f.y1 - f.height() / 4.0}));
+            CHECK(tool->node() == &planar && !forward->isHidden() && !pinButton->isHidden());
+
+            const puke::Vec2 corners[4] = {{100, 100}, {300, 100}, {300, 250}, {100, 250}};
+            for (int i = 0; i < 4; ++i) doc.setParam(planar, "corner" + std::to_string(i + 1), corners[i]);
+            doc.setViewed(&planar);
+            CHECK(waitFor([&] { return !viewer.busy(); }));
+            ViewerCanvas* canvas = viewer.canvas();
+            canvas->oneToOne();
+            canvas->centerOn({200, 175});
+            QApplication::processEvents();
+            canvas->grab();  // the outline and corners
+            auto mouse = [&](QEvent::Type t, QPointF image, Qt::MouseButtons held) {
+                const QPointF wp = canvas->toWidget(image);
+                QMouseEvent e(t, wp, canvas->mapToGlobal(wp), Qt::LeftButton, held, Qt::NoModifier);
+                QApplication::sendEvent(canvas, &e);
+            };
+            auto dragTo = [&](QPointF from, QPointF to) {
+                mouse(QEvent::MouseButtonPress, from, Qt::LeftButton);
+                mouse(QEvent::MouseMove, (from + to) / 2, Qt::LeftButton);
+                mouse(QEvent::MouseMove, to, Qt::LeftButton);
+                mouse(QEvent::MouseButtonRelease, to, Qt::NoButton);
+            };
+
+            // Drag a corner (near it is enough): one undo step. Away from
+            // the corners, nothing.
+            int steps = undo.index();
+            dragTo({301, 251}, {306, 253});
+            CHECK((planar.param<puke::Vec2>("corner3", {}) == puke::Vec2{305, 252}) && undo.index() == steps + 1);
+            CHECK(undo.text(undo.index() - 1) == "Move corner");
+            undo.undo();
+            dragTo({200, 175}, {210, 180});
+            CHECK(undo.index() == steps && (planar.param<puke::Vec2>("corner1", {}) == puke::Vec2{100, 100}));
+
+            // Track forwards: every corner keyed on every frame, as one undo step.
+            forward->click();
+            CHECK(tool->tracking());
+            canvas->grab();
+            CHECK(waitFor([&] { return !tool->tracking(); }));
+            CHECK(status->text() == "Tracked 8 frames");
+            CHECK(undo.index() == steps + 1 && undo.text(undo.index() - 1) == "Track PlanarTracker1 forward");
+            CHECK(doc.frame() == 1009 && planar.curve("corner4") && planar.curve("corner4")->keys().size() == 9);
+            const auto end = std::get<puke::Vec2>(*planar.valueAt("corner2", 1009));
+            CHECK(std::fabs(end[0] - 308) < 0.1 && std::fabs(end[1] - 104) < 0.1);
+            canvas->grab();  // the corners' paths
+
+            // The CornerPin button: one undo step, from the reference frame's corners.
+            steps = undo.index();
+            pinButton->click();
+            puke::Node* pin = doc.graph().find("CornerPin1");
+            CHECK(pin && undo.index() == steps + 1 && pin->animated("to1") && pin->animated("to4"));
+            CHECK((pin->param<puke::Vec2>("from3", {}) == puke::Vec2{300, 250}));
+            CHECK(status->text().startsWith("Made CornerPin1"));
+            undo.undo();
+            undo.undo();  // the tracking
+            CHECK(!planar.animated("corner1"));
+
+            doc.removeNodes({&planar, &move, &still, &grain, &bg});
+            doc.setSettings(settingsBefore);
+        }
+
         // --- Dragging a CornerPin's corners in the viewer.
         {
             QUndoStack& undo = doc.undoStack();

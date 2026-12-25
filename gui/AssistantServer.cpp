@@ -265,8 +265,8 @@ std::string AssistantServer::handle(const std::string& line) {
             step.done();
         } else if (method == "make_corner_pin") {
             puke::Node& t = node(doc_, str(params, "tracker"));
-            const auto* tracker = dynamic_cast<const puke::TrackerNode*>(&t);
-            if (!tracker) throw Refused(t.name() + " isn't a Tracker");
+            const auto* tracker = dynamic_cast<const puke::TrackingNode*>(&t);
+            if (!tracker) throw Refused(t.name() + " isn't a Tracker or PlanarTracker");
             Step step(doc_, QString("make a CornerPin from %1").arg(QString::fromStdString(t.name())));
             puke::Node& pin = doc_.cornerPinFromTracker(*tracker);
             if (auto name = opt<std::string>(params, "name")) doc_.renameNode(pin, *name);

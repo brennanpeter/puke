@@ -339,6 +339,15 @@ void Document::rawSetSettings(const puke::ProjectSettings& settings) {
 
 namespace {
 
+// A new PlanarTracker's corners: a rectangle in the middle of the frame,
+// half its size, to be dragged onto the surface.
+void placeCorners(puke::Node& tracker, const puke::Box& f) {
+    const double x0 = f.x0 + f.width() / 4.0, x1 = f.x1 - f.width() / 4.0;
+    const double y0 = f.y0 + f.height() / 4.0, y1 = f.y1 - f.height() / 4.0;
+    const puke::Vec2 corners[4] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    for (int i = 0; i < 4; ++i) tracker.setParam("corner" + std::to_string(i + 1), corners[i]);
+}
+
 // A new Tracker's points after the first (used once `points` is raised):
 // a square with the first (in the middle of the frame `f`) as its top
 // left, in corner-pin order (top right, bottom right, bottom left).
@@ -358,6 +367,10 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
     // A frame hold holds the frame the user is on. A tracker starts there
     // too (stabilizing to it), with its track in the middle of the frame.
     if (type == "FrameHold") node->setParam("frame", frame_);
+    if (type == "PlanarTracker") {
+        node->setParam("reference_frame", frame_);
+        placeCorners(*node, settings().format.box());
+    }
     if (type == "Tracker") {
         node->setParam("reference_frame", frame_);
         const puke::Box f = settings().format.box();
@@ -370,8 +383,10 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
         // Some nodes start from their input's frame, as a user would expect:
         // Transform pivots around its middle (the node itself defaults to
         // the origin), Crop's box is all of it, Tracker tracks its middle,
-        // CornerPin's corners are its corners (set, so they can be dragged).
-        if (type == "Transform" || type == "Crop" || type == "Tracker" || type == "CornerPin") {
+        // PlanarTracker's corners are around its middle, CornerPin's corners
+        // are its corners (set, so they can be dragged).
+        if (type == "Transform" || type == "Crop" || type == "Tracker" || type == "PlanarTracker" ||
+            type == "CornerPin") {
             try {
                 puke::Engine engine(puke::EngineOptions{.threads = 1});
                 const puke::Box f = engine.info(*upstream, {double(frame_), settings().format}).displayWindow;
@@ -379,6 +394,8 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
                     node->setParam(type == "Transform" ? "center" : "track",
                                    puke::Vec2{(f.x0 + f.x1) / 2.0, (f.y0 + f.y1) / 2.0});
                     if (type == "Tracker") placeExtraTracks(*node, f);
+                } else if (type == "PlanarTracker") {
+                    placeCorners(*node, f);
                 } else if (type == "CornerPin") {
                     const puke::Vec2 corners[4] = {{double(f.x0), double(f.y0)}, {double(f.x1), double(f.y0)},
                                                    {double(f.x1), double(f.y1)}, {double(f.x0), double(f.y1)}};
@@ -398,7 +415,7 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
     return ref;
 }
 
-puke::Node& Document::cornerPinFromTracker(const puke::TrackerNode& tracker) {
+puke::Node& Document::cornerPinFromTracker(const puke::TrackingNode& tracker) {
     const puke::CornerPinKeys keys = puke::cornerPinFromTracker(tracker);
     const auto& at = tracker.position();
     const QString text = "Make CornerPin from " + QString::fromStdString(tracker.name());
@@ -407,7 +424,7 @@ puke::Node& Document::cornerPinFromTracker(const puke::TrackerNode& tracker) {
     for (int i = 0; i < 4; ++i) {
         const std::string n = std::to_string(i + 1);
         setParam(pin, "from" + n, keys.from[i]);
-        if (tracker.animated(puke::TrackerNode::trackParam(i))) editCurve(pin, "to" + n, keys.to[i], text);
+        if (tracker.animated(tracker.pointParam(i))) editCurve(pin, "to" + n, keys.to[i], text);
         else setParam(pin, "to" + n, keys.from[i]);
     }
     endEdit();

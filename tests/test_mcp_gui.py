@@ -146,6 +146,27 @@ async def main():
                 f"tracking four points is one undo step: {msg}")
             for n in ("Track", "Slide", "Dot"):
                 text(await call("delete_node", node=n))
+            # A planar track, keyed in puke_gui as one undo step, and a CornerPin from it.
+            data(await call("create_node", type="AddGrain", name="Grain", inputs=["BG"],
+                            params={"size": [5, 5, 5, 0], "intensity": [0.3, 0.3, 0.3, 0]}))
+            data(await call("create_node", type="FrameHold", name="Still", inputs=["Grain"], params={"frame": 1}))
+            data(await call("create_node", type="Transform", name="Drift", inputs=["Still"]))
+            data(await call("set_keys", node="Drift", param="translate", keys=[[1, [0, 0]], [4, [3, 1.5]]],
+                            interpolation="linear"))
+            data(await call("create_node", type="PlanarTracker", name="Surface", inputs=["Drift"], params={
+                "corner1": [12, 8], "corner2": [52, 8], "corner3": [52, 28], "corner4": [12, 28],
+                "reference_frame": 1}))
+            t = data(await call("track", node="Surface", first_frame=1, last_frame=4))
+            check(t["frames_tracked"] == 4 and "stopped" not in t, f"planar track in puke_gui: {t}")
+            pin = data(await call("make_corner_pin", tracker="Surface", name="SurfacePin"))
+            check(set(pin.get("animated", {})) == {"to1", "to2", "to3", "to4"}, f"pin from the corners: {pin}")
+            text(await call("undo"))
+            msg = text(await call("undo"))
+            check("Assistant: animate Surface" in msg and not next(
+                n for n in data(await call("get_graph"))["nodes"] if n["name"] == "Surface").get("animated"),
+                f"a planar track is one undo step: {msg}")
+            for n in ("Surface", "Drift", "Still", "Grain"):
+                text(await call("delete_node", node=n))
 
             # Saving; unsaved work isn't discarded unasked.
             msg = text(await call("save_project", path="live.puke"))

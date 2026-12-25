@@ -277,7 +277,14 @@ In planned order. Items further down are less settled.
   perspective, tracked by four tape markers and pinned with two
   CornerPins). CornerPin now takes any four points on a surface, not
   only a shape's corners (tape markers seldom make a neat shape).
-- Next: a planar tracker (a whole surface, not four points).
+- Done: **PlanarTracker**: follows a flat surface by every pixel inside
+  its four corners (a perspective warp fitted to them, with brightness
+  and contrast, coarse to fine), keys the corners, and makes a CornerPin
+  like the Tracker's. Copes with little detail, turning and corners off
+  the frame; on the screen replacement shot it lines the panel up better
+  than the four tape tracks do.
+- Later: a matte input to leave out what passes in front of the surface
+  (a hand, a person), and a recipe using it.
 
 ### 5. Lens distortion
 - STMap: moves pixels by a UV map, so distortion from Blender,

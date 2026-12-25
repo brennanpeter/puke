@@ -491,15 +491,15 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
     draw->setCheckable(true);
     draw->setToolTip("Click to add points, drag to pull handles; click the first point or press Enter to finish");
     draw->setVisible(false);
-    // Tracking the selected Tracker; only there when one is, or while tracking.
+    // Tracking the selected Tracker or PlanarTracker; only there when one is, or while tracking.
     auto* trackBack = new QToolButton;
     trackBack->setObjectName("trackBackward");
     trackBack->setText("\u25C0 Track");
-    trackBack->setToolTip("Track the feature backwards from this frame to the start of the frame range");
+    trackBack->setToolTip("Track backwards from this frame to the start of the frame range");
     auto* trackForward = new QToolButton;
     trackForward->setObjectName("trackForward");
     trackForward->setText("Track \u25B6");
-    trackForward->setToolTip("Track the feature forwards from this frame to the end of the frame range");
+    trackForward->setToolTip("Track forwards from this frame to the end of the frame range");
     auto* trackStop = new QToolButton;
     trackStop->setObjectName("trackStop");
     trackStop->setText("Stop");
@@ -507,7 +507,7 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
     auto* trackPin = new QToolButton;
     trackPin->setObjectName("trackCornerPin");
     trackPin->setText("CornerPin");
-    trackPin->setToolTip("Make a CornerPin that follows the four tracks (from where they are on the reference frame)");
+    trackPin->setToolTip("Make a CornerPin that follows the four tracks or corners (from where they are on the reference frame)");
     auto* trackStatus = new QLabel;
     trackStatus->setObjectName("trackStatus");
     // Why tracking stopped can be long: it's cut off rather than widening
@@ -566,7 +566,7 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
     connect(trackForward, &QToolButton::clicked, this, [startTracking] { startTracking(true); });
     connect(trackStop, &QToolButton::clicked, tracker_, &TrackerTool::stop);
     connect(trackPin, &QToolButton::clicked, this, [this, setTrackStatus] {
-        puke::TrackerNode* t = tracker_->node();
+        puke::TrackingNode* t = tracker_->node();
         if (!t) return;
         try {
             const puke::Node& pin = doc_.cornerPinFromTracker(*t);

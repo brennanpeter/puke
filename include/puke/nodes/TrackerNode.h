@@ -15,6 +15,18 @@
 
 namespace puke {
 
+// A node whose parameters are points followed through the shot by
+// tracking: Tracker (features) and PlanarTracker (a surface's corners).
+// trackFrames() and the functions below work on either.
+class TrackingNode : public Node {
+public:
+    using Node::Node;
+    // How many points are tracked at `frame`; throws Error if that's wrong.
+    virtual int points(double frame) const = 0;
+    // Point i's parameter.
+    virtual std::string pointParam(int i) const = 0;
+};
+
 // Follows up to four features of its input through time, and can move the
 // input by them: to hold them still (stabilize) or to make something else
 // follow them (match-move).
@@ -54,7 +66,7 @@ namespace puke {
 //   reference_frame  (int, 1)           the frame where the input isn't moved.
 //                                       puke_gui sets it to the current frame
 //                                       when it creates the node.
-class TrackerNode : public Node {
+class TrackerNode : public TrackingNode {
 public:
     static constexpr int kMaxPoints = 4;
 
@@ -62,7 +74,7 @@ public:
         return "Tracks up to four features through the shot; can stabilize the input on them or match-move by them "
                "(translate, or rotate and scale), and gives four tracks to a CornerPin.";
     }
-    using Node::Node;
+    using TrackingNode::TrackingNode;
 
     const char* typeName() const override { return "Tracker"; }
     bool dependsOnFrame() const override { return false; }
@@ -71,8 +83,9 @@ public:
 
     // Point i's parameter: "track", "track2", "track3" or "track4".
     static std::string trackParam(int i) { return i == 0 ? "track" : "track" + std::to_string(i + 1); }
+    std::string pointParam(int i) const override { return trackParam(i); }
     // How many points are tracked at `frame` (1 to 4); throws Error out of range.
-    int points(double frame) const;
+    int points(double frame) const override;
 
     // How the input is moved at `frame`, in pixels at `scale` (identity for
     // mode none). Works inside a render (its snapshot) and outside it (the
@@ -118,15 +131,16 @@ struct TrackResult {
     std::string stopped;
 };
 
-// Tracks `tracker`'s features from frame `first` to `last` (either way),
-// starting from their tracks at `first`, with its pattern, search,
-// min_score and pattern parameters. Tracking stops at a frame where any of
-// the features can't be found well enough. Renders the tracker's input at
+// Tracks `tracker`'s points from frame `first` to `last` (either way),
+// starting from where they are at `first`: a Tracker's features, with its
+// pattern, search, min_score and pattern parameters, or a PlanarTracker's
+// surface (see PlanarTrackerNode.h). Tracking stops at a frame where a
+// feature, or the surface, can't be found well enough. Renders the tracker's input at
 // full size, with the project's settings; changes nothing (the caller keys
 // the result: trackedCurves()). `cancel` stops it between frames, keeping
 // what's been tracked (stopped: "cancelled"); `progress` is told each
 // frame as it's done.
-TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& project, int first, int last,
+TrackResult trackFrames(const TrackingNode& tracker, const ProjectSettings& project, int first, int last,
                         const std::atomic<bool>* cancel = nullptr,
                         const std::function<void(const TrackKey&)>& progress = {});
 
@@ -137,28 +151,29 @@ TrackResult trackFrames(const TrackerNode& tracker, const ProjectSettings& proje
 struct TrackPlan {
     std::string name;  // the tracker's, for messages
     int first = 0, last = 0;
+    bool planar = false;       // a PlanarTracker's surface, not features
     std::vector<Vec2> starts;  // one per point
-    int patternSize = 25, searchSize = 75;
+    int patternSize = 25, searchSize = 75;  // features only
     double minScore = 0.8;
     bool everyFrame = false;  // the pattern from the frame before, not the first
     std::shared_ptr<const Snapshot> input;
 };
-TrackPlan planTrack(const TrackerNode& tracker, int first, int last);
+TrackPlan planTrack(const TrackingNode& tracker, int first, int last);
 TrackResult runTrack(const TrackPlan& plan, const ProjectSettings& project, const std::atomic<bool>* cancel = nullptr,
                      const std::function<void(const TrackKey&)>& progress = {});
 
-// The tracker's track parameters with `result` keyed in (linear), as
+// The tracker's point parameters with `result` keyed in (linear), as
 // (parameter, curve) pairs, for the caller to set.
-std::vector<std::pair<std::string, Curve>> trackedCurves(const TrackerNode& tracker, const TrackResult& result);
+std::vector<std::pair<std::string, Curve>> trackedCurves(const TrackingNode& tracker, const TrackResult& result);
 
-// A CornerPin that moves what's under the four tracks on the reference
-// frame as they move: `from` the tracks there, `to` the tracks (their
-// curves, or their values if they're not animated). Throws Error unless
-// the tracker has four points.
+// A CornerPin that moves what's under the four points on the tracker's
+// reference frame as they move: `from` the points there, `to` the points
+// (their curves, or their values if they're not animated). Throws Error
+// unless the tracker has four points.
 struct CornerPinKeys {
     std::array<Vec2, 4> from{};
     std::array<Curve, 4> to{};
 };
-CornerPinKeys cornerPinFromTracker(const TrackerNode& tracker);
+CornerPinKeys cornerPinFromTracker(const TrackingNode& tracker);
 
 }  // namespace puke
