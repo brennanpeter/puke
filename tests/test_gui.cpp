@@ -49,6 +49,7 @@
 #include "RotoTool.h"
 #include "TestUtil.h"
 #include "Timeline.h"
+#include "CornerPinTool.h"
 #include "TrackerTool.h"
 #include "Viewer.h"
 #include "puke/core/Path.h"
@@ -1189,6 +1190,50 @@ int main(int argc, char** argv) {
 
             doc.removeNodes({&tracker, &move, &disc, &bg});
             doc.setSettings(settingsBefore);
+        }
+
+        // --- Dragging a CornerPin's corners in the viewer.
+        {
+            QUndoStack& undo = doc.undoStack();
+            puke::Node& bg = doc.createNode("Constant", {1700, 0});
+            // A new CornerPin's corners are its input's, set so they can be dragged.
+            puke::Node& pin = doc.createNode("CornerPin", {1700, 50}, &bg);
+            const puke::Box f = puke::Engine().info(bg, doc.settings().context(doc.frame())).displayWindow;
+            auto at = [&](const char* key) { return pin.param<puke::Vec2>(key, {-1, -1}); };
+            CHECK((at("to1") == puke::Vec2{double(f.x0), double(f.y0)}));
+            CHECK((at("to3") == puke::Vec2{double(f.x1), double(f.y1)} && at("from3") == at("to3")));
+            CornerPinTool* tool = viewer.cornerPinTool();
+            CHECK(doc.selected() == &pin && tool->node() == &pin);
+            viewer.canvas()->grab();  // paints the corners
+
+            // Dragging a corner moves it, as one undo step.
+            const int steps = undo.index();
+            CHECK(tool->press({f.x0 + 1.0, f.y0 + 1.0}, 3));
+            tool->move({f.x0 + 6.0, f.y0 + 3.0});
+            tool->move({f.x0 + 11.0, f.y0 + 6.0});
+            tool->release({f.x0 + 11.0, f.y0 + 6.0});
+            CHECK((at("to1") == puke::Vec2{f.x0 + 10.0, f.y0 + 5.0}) && undo.index() == steps + 1);
+            CHECK(at("from1") == (puke::Vec2{double(f.x0), double(f.y0)}));
+            // Away from every corner, nothing happens.
+            CHECK(!tool->press({(f.x0 + f.x1) / 2.0, (f.y0 + f.y1) / 2.0}, 3));
+            undo.undo();
+            CHECK((at("to1") == puke::Vec2{double(f.x0), double(f.y0)}));
+
+            // Animated, a drag keys the corner at the current frame.
+            puke::Curve c;
+            c.setKey(doc.frame(), puke::Vec2{double(f.x1), double(f.y0)});
+            doc.editCurve(pin, "to2", c, "Animate");
+            CHECK(tool->press({double(f.x1), double(f.y0)}, 3));
+            tool->move({f.x1 - 20.0, f.y0 + 0.0});
+            tool->release({f.x1 - 20.0, f.y0 + 0.0});
+            const puke::Curve* keyed = pin.curve("to2");
+            CHECK(keyed && keyed->keys().size() == 1 &&
+                  (std::get<puke::Vec2>(keyed->keys()[0].value) == puke::Vec2{f.x1 - 20.0, double(f.y0)}));
+
+            // Not a CornerPin: nothing to drag.
+            doc.setSelected(&bg);
+            CHECK(!tool->node() && !tool->press({double(f.x0), double(f.y0)}, 3));
+            doc.removeNodes({&pin, &bg});
         }
 
         // --- The curve editor.

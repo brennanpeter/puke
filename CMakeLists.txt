@@ -38,6 +38,7 @@ add_library(puke_core
     src/nodes/TimeNodes.cpp
     src/nodes/TrackerNode.cpp
     src/nodes/WriteNode.cpp
+    src/nodes/CornerPinNode.cpp
     src/nodes/DespillNode.cpp
     src/nodes/GrainNodes.cpp
     src/nodes/GradeNode.cpp
@@ -130,6 +131,7 @@ if(PUKE_GUI)
         set(CMAKE_AUTOMOC ON)
         add_library(puke_gui_lib STATIC
             gui/AssistantServer.cpp
+            gui/CornerPinTool.cpp
             gui/CurveEditor.cpp
             gui/Document.cpp
             gui/MainWindow.cpp

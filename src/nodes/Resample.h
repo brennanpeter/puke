@@ -1,13 +1,14 @@
 #pragma once
 
-// Resampling through an affine map, shared by Transform and Reformat.
-// Internal to the nodes library.
+// Resampling through an affine map (Transform, Reformat, Tracker) or a
+// perspective one (CornerPin). Internal to the nodes library.
 
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
 #include "puke/core/Affine.h"
+#include "puke/core/Homography.h"
 #include "puke/graph/Node.h"
 
 namespace puke::resample {
@@ -89,6 +90,23 @@ inline Box inputRegion(const Box& out, const Affine& m, Filter f) {
     return m.inverse().mapBounds(out).padded(radius(f) + 1);
 }
 
+// Filters `src` around continuous point (u, v) into `acc` (one value per channel).
+inline void sample(const Image& src, double u, double v, Filter filter, std::vector<float>& acc) {
+    const Taps tx = taps(filter, u);
+    const Taps ty = taps(filter, v);
+    std::fill(acc.begin(), acc.end(), 0.0f);
+    const int n = src.numChannels();
+    for (int j = 0; j < ty.count; ++j) {
+        const int sy = ty.first + j;
+        for (int i = 0; i < tx.count; ++i) {
+            const float w = tx.w[i] * ty.w[j];
+            if (w == 0.0f) continue;
+            const int sx = tx.first + i;
+            for (int c = 0; c < n; ++c) acc[c] += w * src.at(sx, sy, c);
+        }
+    }
+}
+
 // `region` of `src` mapped by `m`: each output pixel centre is mapped back
 // into the input and filtered there.
 inline Image apply(const Image& src, const Box& region, const Affine& m, Filter filter) {
@@ -103,18 +121,26 @@ inline Image apply(const Image& src, const Box& region, const Affine& m, Filter 
         float* px = out.pixel(region.x0, y);
         for (int x = region.x0; x < region.x1; ++x, px += n) {
             const auto [u, v] = inv.apply(x + 0.5, y + 0.5);
-            const Taps tx = taps(filter, u);
-            const Taps ty = taps(filter, v);
-            std::fill(acc.begin(), acc.end(), 0.0f);
-            for (int j = 0; j < ty.count; ++j) {
-                const int sy = ty.first + j;
-                for (int i = 0; i < tx.count; ++i) {
-                    const float w = tx.w[i] * ty.w[j];
-                    if (w == 0.0f) continue;
-                    const int sx = tx.first + i;
-                    for (int c = 0; c < n; ++c) acc[c] += w * src.at(sx, sy, c);
-                }
-            }
+            sample(src, u, v, filter, acc);
+            std::copy(acc.begin(), acc.end(), px);
+        }
+    }
+    return out;
+}
+
+// The same through a perspective map, given as `back`: from the output to
+// the input. Output pixels whose centre maps beyond the horizon are zero.
+inline Image apply(const Image& src, const Box& region, const Homography& back, Filter filter) {
+    Image out(region, src.channels());
+    if (back.isIdentity()) return cropped(src, region);
+    const int n = src.numChannels();
+    std::vector<float> acc(n);
+    for (int y = region.y0; y < region.y1; ++y) {
+        float* px = out.pixel(region.x0, y);
+        for (int x = region.x0; x < region.x1; ++x, px += n) {
+            const auto p = back.apply(x + 0.5, y + 0.5);
+            if (!p) continue;
+            sample(src, (*p)[0], (*p)[1], filter, acc);
             std::copy(acc.begin(), acc.end(), px);
         }
     }

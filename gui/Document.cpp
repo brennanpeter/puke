@@ -353,14 +353,21 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
         conns.push_back({upstream->shared_from_this(), node, 0});
         // Some nodes start from their input's frame, as a user would expect:
         // Transform pivots around its middle (the node itself defaults to
-        // the origin), Crop's box is all of it, Tracker tracks its middle.
-        if (type == "Transform" || type == "Crop" || type == "Tracker") {
+        // the origin), Crop's box is all of it, Tracker tracks its middle,
+        // CornerPin's corners are its corners (set, so they can be dragged).
+        if (type == "Transform" || type == "Crop" || type == "Tracker" || type == "CornerPin") {
             try {
                 puke::Engine engine(puke::EngineOptions{.threads = 1});
                 const puke::Box f = engine.info(*upstream, {double(frame_), settings().format}).displayWindow;
                 if (type == "Transform" || type == "Tracker") {
                     node->setParam(type == "Transform" ? "center" : "track",
                                    puke::Vec2{(f.x0 + f.x1) / 2.0, (f.y0 + f.y1) / 2.0});
+                } else if (type == "CornerPin") {
+                    const puke::Vec2 corners[4] = {{double(f.x0), double(f.y0)}, {double(f.x1), double(f.y0)},
+                                                   {double(f.x1), double(f.y1)}, {double(f.x0), double(f.y1)}};
+                    for (int i = 0; i < 4; ++i)
+                        for (const char* kind : {"to", "from"})
+                            node->setParam(kind + std::to_string(i + 1), corners[i]);
                 } else {
                     node->setParam("box_min", puke::Vec2{double(f.x0), double(f.y0)});
                     node->setParam("box_max", puke::Vec2{double(f.x1), double(f.y1)});
