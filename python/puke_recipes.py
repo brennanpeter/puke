@@ -25,7 +25,7 @@ FOOTAGE_DIR = RECIPES_DIR / "footage"
 FRONT_MATTER = ("title", "summary", "nodes", "footage")
 SECTIONS = ("What it is", "The graph", "Step by step", "Common mistakes", "Checking it")
 CHECK_COLUMNS = ["Node", "Frame", "Region", "Channel", "Stat", "Expect", "Why"]
-STATS = ("min", "max", "mean")
+STATS = ("min", "max", "mean", "noise", "grain_size")  # the last two from measure_grain
 
 
 @dataclass

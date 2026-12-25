@@ -1,0 +1,176 @@
+{
+  "format": "puke",
+  "version": 1,
+  "settings": {
+    "first_frame": 200,
+    "last_frame": 223,
+    "fps": 24.0,
+    "format": {
+      "width": 1920,
+      "height": 1012
+    }
+  },
+  "nodes": [
+    {
+      "name": "Plate",
+      "type": "Read",
+      "inputs": [],
+      "params": {
+        "file": "../footage/08_4a/08_4a_#####.exr",
+        "first": 200,
+        "last": 223
+      },
+      "position": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "Key",
+      "type": "Keyer",
+      "inputs": [
+        "Plate"
+      ],
+      "params": {
+        "clip_black": 0.05,
+        "clip_white": 0.9,
+        "gain": 1.1,
+        "output": "matte",
+        "screen_color": [
+          0.113,
+          0.255,
+          0.065,
+          1.0
+        ],
+        "softness": 1.0
+      },
+      "position": [
+        -200.0,
+        120.0
+      ]
+    },
+    {
+      "name": "GarbageMatte",
+      "type": "Roto",
+      "inputs": [],
+      "params": {
+        "feather": 40.0,
+        "shape": "M 560 1012 L 560 520 L 680 330 L 760 160 L 900 130 L 1010 240 L 1290 240 L 1290 600 L 1150 640 L 1150 1012 Z"
+      },
+      "position": [
+        -400.0,
+        120.0
+      ]
+    },
+    {
+      "name": "Matte",
+      "type": "Merge",
+      "inputs": [
+        "GarbageMatte",
+        "Key"
+      ],
+      "params": {
+        "operation": "in"
+      },
+      "position": [
+        -300.0,
+        240.0
+      ]
+    },
+    {
+      "name": "Despill",
+      "type": "Despill",
+      "inputs": [
+        "Plate"
+      ],
+      "params": {},
+      "position": [
+        150.0,
+        120.0
+      ]
+    },
+    {
+      "name": "CopyAlpha",
+      "type": "Shuffle",
+      "inputs": [
+        "Despill",
+        "Matte"
+      ],
+      "params": {
+        "alpha": "2:A"
+      },
+      "position": [
+        150.0,
+        360.0
+      ]
+    },
+    {
+      "name": "Premult",
+      "type": "Premult",
+      "inputs": [
+        "CopyAlpha"
+      ],
+      "params": {},
+      "position": [
+        150.0,
+        480.0
+      ]
+    },
+    {
+      "name": "Background",
+      "type": "Constant",
+      "inputs": [],
+      "params": {
+        "color": [
+          0.12,
+          0.13,
+          0.15,
+          1.0
+        ]
+      },
+      "position": [
+        400.0,
+        420.0
+      ]
+    },
+    {
+      "name": "Comp",
+      "type": "Merge",
+      "inputs": [
+        "BackgroundGrain",
+        "Premult"
+      ],
+      "params": {},
+      "position": [
+        150.0,
+        600.0
+      ]
+    },
+    {
+      "name": "BackgroundGrain",
+      "type": "AddGrain",
+      "inputs": [
+        "Background"
+      ],
+      "params": {
+        "intensity": [
+          0.0048,
+          0.0044,
+          0.0071,
+          0.0
+        ],
+        "response": 0.4,
+        "size": [
+          0.7,
+          0.85,
+          0.95,
+          0.0
+        ]
+      },
+      "position": [
+        400.0,
+        540.0
+      ]
+    }
+  ]
+}

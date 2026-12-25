@@ -114,7 +114,7 @@ async def main():
         expected = {"list_node_types", "describe_node_type", "color_spaces", "get_graph", "set_project", "create_node",
                     "set_params", "reset_params", "set_keys", "track", "connect", "disconnect", "rename_node", "delete_node",
                     "undo", "image_info", "view", "pixel_stats", "list_files", "new_project", "load_project",
-                    "save_project", "render_writes", "list_recipes", "read_recipe"}
+                    "save_project", "render_writes", "list_recipes", "read_recipe", "measure_grain"}
         check(expected <= tools, f"tools: missing {expected - tools}")
 
         # Learning what there is.
@@ -269,6 +269,19 @@ async def main():
         text(await call("render_writes", first_frame=1002, last_frame=1002))
         check((root / "sub" / "out" / "rel.1002.exr").is_file() and not (root / "out" / "rel.1002.exr").exists(),
               "a relative Write writes into the project's folder")
+
+        # Measuring grain, and AddGrain settings that match it.
+        data(await call("create_node", type="Constant", name="Gray",
+                        params={"color": [0.72, 0.72, 0.72, 1], "format": "custom", "size": [128, 128]}))
+        data(await call("create_node", type="AddGrain", name="Grain", inputs=["Gray"],
+                        params={"size": [2, 2, 2, 0], "intensity": [0.01, 0.01, 0.01, 0], "response": 1}))
+        g = data(await call("measure_grain", node="Grain", region=[0, 0, 128, 128], response=1))
+        noise, match = g["channels"]["G"]["noise"], g["addgrain"]
+        check(abs(noise - 0.04) < 0.004, f"grain measured: {g['channels']['G']}")  # 0.01 * (0.72 / 0.18)
+        check(abs(match["intensity"][1] - 0.01) < 0.001 and abs(match["size"][1] - 2) < 0.3 and match["response"] == 1,
+              f"matching AddGrain settings: {match}")
+        r = await call("measure_grain", node="Grain", region=[0, 0, 20, 128])
+        check(field(r, "is_error") and "24 pixels" in text(r), "too small a patch is refused")
 
     print("MCP: " + ("all passed" if not failures else f"{failures} check(s) failed"))
     return failures
