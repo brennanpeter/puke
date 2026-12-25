@@ -1300,6 +1300,15 @@ static void testHomography() {
     // Not four-sided shapes: three corners in a line, sides crossing.
     CHECK(!Homography::fromQuads(square, {{{0, 0}, {50, 0}, {100, 0}, {0, 100}}}));
     CHECK(!Homography::fromQuads(square, {{{0, 0}, {100, 100}, {100, 0}, {0, 100}}}));
+    // Points that aren't a shape's corners (markers on a surface, one
+    // inside the triangle of the others) map as well...
+    const Homography::Quad markers{{{0, 0}, {100, 0}, {100, 100}, {60, 30}}};
+    const auto mk = Homography::fromQuads(markers, {{{10, 20}, {90, 10}, {120, 110}, {68, 42}}});
+    CHECK(mk.has_value());
+    const auto inside = mk->apply(60, 30);
+    CHECK(inside && std::fabs((*inside)[0] - 68) < 1e-9 && std::fabs((*inside)[1] - 42) < 1e-9);
+    // ... but not when the inside point is moved outside: no camera sees that.
+    CHECK(!Homography::fromQuads(markers, {{{10, 20}, {90, 10}, {120, 110}, {130, 20}}}));
     // A steep view: points beyond its horizon have no place, nor bounds.
     const auto steep = Homography::fromQuads(square, {{{40, 0}, {60, 0}, {100, 100}, {0, 100}}});
     // (Its width shrinks towards the top, so beyond y = 125 the square's plane would be behind the camera.)
@@ -1371,7 +1380,7 @@ static void testCornerPin() {
     g.connect(src, pin, 0);
 
     pin.setParam("to2", Vec2{0, 48});  // crossing sides
-    CHECK_THROWS(Engine().render(pin, {}, frame), "CornerPin1: the corners must make a four-sided shape");
+    CHECK_THROWS(Engine().render(pin, {}, frame), "CornerPin1: the corners can't be pinned");
 }
 
 int main() {

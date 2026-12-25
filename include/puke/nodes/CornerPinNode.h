@@ -24,9 +24,11 @@ namespace puke {
 // whole input frame. puke_gui sets `to` and `from` to the input's corners
 // when it creates the node, so they can be dragged in the viewer.
 //
-// The four corners must make a proper four-sided shape: no three in a
-// line, no sides crossing. Parts of the image that would go beyond the
-// horizon (a very steep angle) are left out.
+// The corners needn't be corners: any four points on a flat surface (such
+// as tracking markers) pin it, as long as no three are in a line and the
+// `to` points keep the `from` points' arrangement (the same order round,
+// no sides crossing). Parts of the image that would go beyond the horizon
+// (a very steep angle) are left out.
 class CornerPinNode : public Node {
 public:
     std::string description() const override {

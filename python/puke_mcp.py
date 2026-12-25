@@ -682,8 +682,9 @@ def build_server(session: Session) -> MCPServer:
         """Tracker nodes: follows the tracked features (`points` of them: track, track2...) from first_frame
         to last_frame (either way), starting from their positions at first_frame, and keys them on every
         frame tracked. Set them on first_frame first (corners or spots with detail around them; for a
-        corner pin, four going round the surface: top left, top right, bottom right, bottom left). Says
-        where and why it stopped if it couldn't follow them all the way."""
+        corner pin, four on one flat surface, no three in a line: its corners going round, top left, top
+        right, bottom right, bottom left, or markers anywhere on it). Says where and why it stopped if it
+        couldn't follow them all the way."""
         n = s.node(node)
         if n.type != "Tracker":
             raise ValueError(f"{node} is a {n.type}; only Tracker nodes track")
