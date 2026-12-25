@@ -22,6 +22,10 @@ namespace puke {
 //                                    Decided by what the format actually writes: PNG asked
 //                                    for "half" writes integers, so gets sRGB.
 //
+// Formats with data windows (EXR, TIFF) get the input's data window and
+// display window. Those without (PNG, JPEG) get the display window, as a
+// frame at 0,0: overscan outside it is cropped, black fills the rest.
+//
 // Files are written to "<path>.partial" and renamed into place when complete,
 // so an interrupted render never leaves a truncated frame behind.
 class WriteNode : public Node {

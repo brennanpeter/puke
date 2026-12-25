@@ -379,11 +379,6 @@ static void testWriteErrors() {
     auto& write = g.create<WriteNode>("Write1");
     g.connect(src, write, 0);
 
-    // PNG has no data windows, so an offset one can't be stored.
-    write.setParam("file", tmp("offset.png"));
-    CHECK_THROWS(write.execute(g_engine, {}), "cannot store an offset data window");
-    CHECK(!fs::exists(tmp("offset.png")) && !fs::exists(tmp("offset.png.partial")));
-
     write.setParam("file", tmp("file.notaformat"));
     CHECK_THROWS(write.execute(g_engine, {}), "no writer");
 
@@ -412,6 +407,39 @@ static void testWriteErrors() {
     auto& lonely = g.create<WriteNode>("Lonely");
     lonely.setParam("file", tmp("x.exr"));
     CHECK_THROWS(lonely.execute(g_engine, {}), "Lonely: input 0 is not connected");
+}
+
+static void testWriteDisplayWindow() {
+    // PNG and JPEG have no data windows, so they get the display window as
+    // a frame at 0,0: overscan cropped, the rest black.
+    auto pixels = [](const std::string& path) {
+        auto in = OIIO::ImageInput::open(path);
+        const OIIO::ImageSpec spec = in->spec();
+        std::vector<float> v(static_cast<std::size_t>(spec.width) * spec.height * spec.nchannels);
+        in->read_image(OIIO::TypeDesc::FLOAT, v.data());
+        return std::pair{spec, v};
+    };
+    const float step = 1 / 255.0f;
+    for (const char* ext : {"png", "jpg"}) {
+        const float tolerance = ext == std::string("png") ? step : 0.05f;  // JPEG is lossy
+        Graph g;
+        // Data window: overscan left and above, short on the right and below.
+        auto& src = g.create<SourceNode>("Src", Box{-3, -2, 12, 6}, ChannelList{"R", "G", "B"},
+                                         [](int x, int y, int) { return 0.03f * x + 0.05f * y; }, Box{2, 1, 18, 9});
+        auto& write = g.create<WriteNode>("Write1");
+        g.connect(src, write, 0);
+        write.setParam("datatype", std::string("uint8"));
+        write.setParam("colorspace", std::string("scene_linear"));  // no conversion: values as they are
+        const std::string path = tmp(std::string("frame.") + ext);
+        write.setParam("file", path);
+        write.execute(g_engine, {});
+        const auto [spec, v] = pixels(path);
+        CHECK(spec.x == 0 && spec.y == 0 && spec.width == 16 && spec.height == 8);
+        auto at = [&](int x, int y) { return v[(static_cast<std::size_t>(y) * spec.width + x) * spec.nchannels]; };
+        CHECK(std::fabs(at(0, 0) - (0.03f * 2 + 0.05f * 1)) <= tolerance);  // the display window's corner
+        CHECK(std::fabs(at(9, 4) - (0.03f * 11 + 0.05f * 5)) <= tolerance);  // the data window's last pixel
+        if (ext == std::string("png")) CHECK(at(10, 4) == 0 && at(0, 5) == 0 && at(15, 7) == 0);
+    }
 }
 
 static void testWriteIsPassThrough() {
@@ -757,6 +785,7 @@ int main() {
         testDatatypes();
         testEmptyImage();
         testWriteErrors();
+        testWriteDisplayWindow();
         testWriteIsPassThrough();
         testCacheSeesFileChanges();
         testColorSpaces();
