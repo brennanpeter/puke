@@ -10,6 +10,7 @@
 #include "puke/nodes/DespillNode.h"
 #include "puke/nodes/GrainNodes.h"
 #include "puke/nodes/KeyerNode.h"
+#include "puke/nodes/STMapNode.h"
 #include "puke/nodes/ShuffleNode.h"
 #include "puke/nodes/TimeNodes.h"
 #include "puke/nodes/PlanarTrackerNode.h"
@@ -60,6 +61,7 @@ const std::map<std::string, Factory>& registry() {
         {"Read", make<ReadNode>()},
         {"Reformat", make<ReformatNode>()},
         {"Roto", make<RotoNode>()},
+        {"STMap", make<STMapNode>()},
         {"Shuffle", make<ShuffleNode>()},
         {"TimeOffset", make<TimeOffsetNode>()},
         {"Tracker", make<TrackerNode>()},
