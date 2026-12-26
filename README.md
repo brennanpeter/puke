@@ -18,7 +18,7 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   downstream of it, and the parts of a comp that don't change from frame
   to frame are rendered once. Images are float32 with any named channels, and keep
   EXR-style data and display windows.
-- **Nodes**: Read, Write, Constant, Grade, Merge, Transform, CornerPin, Crop,
+- **Nodes**: Read, Write, Constant, Grade, Merge, Transform, CornerPin, STMap, Crop,
   Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Keyer,
   Despill, AddGrain, Denoise, TimeOffset, FrameHold, FrameBlend, TimeBlur, Retime, Tracker,
   PlanarTracker, Backdrop.

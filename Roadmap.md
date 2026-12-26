@@ -287,8 +287,9 @@ In planned order. Items further down are less settled.
   (a hand, a person), and a recipe using it.
 
 ### 5. Lens distortion
-- STMap: moves pixels by a UV map, so distortion from Blender,
-  3DEqualizer and others can be used as it is.
+- Done: **STMap**: moves pixels by a UV map (v up, as in Blender and
+  Nuke), so distortion from Blender, 3DEqualizer and others can be used
+  as it is.
 - LensDistortion: the standard radial model, distort and undistort, with
   overscan.
 

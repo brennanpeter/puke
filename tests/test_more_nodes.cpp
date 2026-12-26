@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <string>
 
 #include "TestUtil.h"
@@ -1429,6 +1430,62 @@ static void testHomography() {
     CHECK(!steep->mapBounds(Box{0, 0, 100, 200}) && steep->mapBounds(Box{0, 0, 100, 100}));
 }
 
+static void testSTMap() {
+    Graph g;
+    // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
+    const Box frame{0, 0, 64, 48};
+    auto& src = g.create<SourceNode>("Src", frame, ChannelList{"R", "A"},
+                                     [](int x, int y, int c) { return c == 1 ? 1.0f : float(x + 100 * y); }, frame);
+    auto gradientAt = [](double u, double v) { return (u - 0.5) + 100 * (v - 0.5); };
+    // A map of `box`, pointing each pixel at `at(x, y)` in the source's pixels.
+    auto mapOf = [&](const std::string& name, Box box, std::function<Vec2(int, int)> at) -> Node& {
+        return g.create<SourceNode>(name, box, ChannelList{"R", "G", "B"}, [at, box](int x, int y, int c) {
+            const Vec2 p = at(x, y);
+            return c == 0 ? float(p[0] / 64) : c == 1 ? float(1 - p[1] / 48) : 0.0f;
+        }, box);
+    };
+    Node& st = add(g, "STMap", "STMap1");
+    g.connect(src, st, 0);
+    CHECK_THROWS(Engine().info(st, {}), "STMap1: input 1 is not connected");
+
+    // A map that changes nothing: v goes up, so its top row is near 1.
+    Node& same = mapOf("Same", frame, [](int x, int y) { return Vec2{x + 0.5, y + 0.5}; });
+    g.connect(same, st, 1);
+    const Image out = renderChecked(st);
+    CHECK(out.region() == frame && std::fabs(out.pixel(10, 20)[0] - 2010) < 0.01 && std::fabs(out.pixel(63, 0)[1] - 1) < 1e-4);
+    CHECK(Engine().render(same, {}, frame).pixel(0, 0)[1] > 0.98f);
+
+    // Moved by a fraction of a pixel, and down.
+    Node& moved = mapOf("Moved", frame, [](int x, int y) { return Vec2{x + 0.5 + 3.25, y + 0.5 + 2}; });
+    g.connect(moved, st, 1);
+    st.setParam("filter", std::string("bilinear"));
+    CHECK_NEAR(renderChecked(st).pixel(10, 20)[0], gradientAt(10.5 + 3.25, 20.5 + 2));
+
+    // The output has the map's frame: a half-size map gives a half-size picture of the whole source.
+    const Box small{0, 0, 32, 24};
+    Node& half = mapOf("Half", small, [](int x, int y) { return Vec2{2 * (x + 0.5), 2 * (y + 0.5)}; });
+    g.connect(half, st, 1);
+    const Image h = renderChecked(st);
+    CHECK(h.region() == small && (Engine().info(st, {}).displayWindow == small));
+    CHECK_NEAR(h.pixel(5, 7)[0], gradientAt(11, 15));
+
+    // Pointing outside the source, or nowhere (not a number): nothing.
+    Node& off = mapOf("Off", frame, [](int x, int y) {
+        return x < 32 ? Vec2{200, 200} : Vec2{std::nan(""), y + 0.5};
+    });
+    g.connect(off, st, 1);
+    const Image empty = renderChecked(st);
+    CHECK(empty.pixel(5, 5)[1] == 0.0f && empty.pixel(40, 5)[1] == 0.0f && empty.pixel(40, 5)[0] == 0.0f);
+
+    // The channels to read u and v from.
+    g.connect(moved, st, 1);
+    st.setParam("u", std::string("G"));
+    st.setParam("v", std::string("R"));
+    CHECK(renderChecked(st).pixel(10, 20)[0] != renderChecked(src).pixel(13, 22)[0]);
+    st.setParam("u", std::string("forward.u"));
+    CHECK_THROWS(Engine().info(st, {}), "STMap1: the ST map has no channel 'forward.u' for u");
+}
+
 static void testCornerPin() {
     Graph g;
     // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
@@ -1522,6 +1579,7 @@ int main() {
         testDenoise();
         testHomography();
         testCornerPin();
+        testSTMap();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;
