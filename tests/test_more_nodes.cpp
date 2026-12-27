@@ -1523,9 +1523,9 @@ static void testLensDistortion() {
 
     // Undistorting barrel distortion: each pixel shows the input where the
     // lens puts it, and the picture spreads out past the frame (overscan).
-    lens.setParam("k1", -0.2);
+    lens.setParam("k1", -0.1);
     lens.setParam("optical_center", Vec2{0.1, 0.2});
-    const Lens barrel(Lens::Model::Polynomial, -0.2, 0, 0, 35, 36, {0.1, 0.2}, frame);
+    const Lens barrel(Lens::Model::Polynomial, -0.1, 0, 0, 24, 35, {0.1, 0.2}, frame);  // the defaults
     const Image straight = renderChecked(lens);
     CHECK(std::fabs(straight.pixel(150, 30)[0] - gradientAt(*barrel.distort({150.5, 30.5}))) < 0.01);
     const ImageInfo wide = Engine().info(lens, {});
@@ -1537,7 +1537,7 @@ static void testLensDistortion() {
     g.connect(lens, back, 0);
     back.setParam("mode", std::string("distort"));
     back.setParam("filter", std::string("bilinear"));
-    back.setParam("k1", -0.2);
+    back.setParam("k1", -0.1);
     back.setParam("optical_center", Vec2{0.1, 0.2});
     const Image again = renderChecked(back);
     // (Its data window holds the frame, and a little more: the box round a bent picture.)
@@ -1560,7 +1560,7 @@ static void testLensDistortion() {
     flat.setParam("size", Vec2{200, 100});
     Node& lens2 = add(g, "LensDistortion", "LensDistortion2");
     g.connect(flat, lens2, 0);
-    lens2.setParam("k1", -0.2);
+    lens2.setParam("k1", -0.1);
     RenderContext half;
     half.scale = 0.5;
     const Box full = Engine().info(lens2, {}).dataWindow, small = Engine().info(lens2, half).dataWindow;
