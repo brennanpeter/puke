@@ -7,6 +7,7 @@ numpy is optional; the tests that need it are skipped without it.
 
 import gc
 import os
+import json
 import shutil
 import struct
 import tempfile
@@ -58,7 +59,7 @@ class TempDirTest(unittest.TestCase):
 class GraphTests(unittest.TestCase):
     def test_node_types(self):
         types = puke.node_types()
-        builtin = ["AddGrain", "Backdrop", "Blur", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "FrameBlend", "FrameHold", "Grade", "Keyer", "LensDistortion", "Merge", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "STMap", "Shuffle", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "Write"]
+        builtin = ["AddGrain", "Backdrop", "Blur", "Camera", "Card", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "FrameBlend", "FrameHold", "Grade", "Keyer", "LensDistortion", "Merge", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "STMap", "Shuffle", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "Write"]
         self.assertEqual(types[:len(builtin)], builtin)
         self.assertTrue(all(t.startswith("ofx:") for t in types[len(builtin):]))
 
@@ -580,6 +581,30 @@ class ProjectTests(TempDirTest):
         self.assertTrue(t2.animated("track") and t2.animated("track2"))
         with self.assertRaisesRegex(puke.Error, "only Tracker and PlanarTracker nodes track"):
             move.track(1, 3)
+
+    def test_import_camera(self):
+        # A camera exported from Blender, keyed where it moves, seeing a card.
+        folder = tempfile.mkdtemp()
+        with open(os.path.join(folder, "cam.json"), "w") as f:
+            json.dump({"puke_camera": 1, "name": "Cam", "resolution": [160, 120], "frames": [
+                {"frame": 1, "translate": [0, -5, 0], "rotate": [90, 0, 0], "focal_length": 50, "sensor_width": 36},
+                {"frame": 2, "translate": [0, -4, 0], "rotate": [90, 0, 0], "focal_length": 50, "sensor_width": 36}]}, f)
+        g = puke.Graph()
+        g.format = (160, 120)
+        g.folder = folder
+        cam = g.import_camera("cam.json")  # from the project's folder
+        self.assertEqual((cam.name, cam.type), ("Camera1", "Camera"))
+        self.assertEqual(cam["focal_length"], 50)
+        self.assertEqual(cam.value_at("translate_y", 2), -4)
+        img = g.create("Constant", color=(1, 1, 1, 1))
+        card = g.create("Card", rotate_x=90)
+        g.connect(img, card, 0)
+        g.connect(cam, card, 1)
+        e = puke.Engine()
+        near, far = e.info(card, frame=2).data_window, e.info(card, frame=1).data_window
+        self.assertGreater(near.x1 - near.x0, far.x1 - far.x0)  # closer, bigger
+        with self.assertRaises(puke.Error):
+            g.import_camera(os.path.join(folder, "missing.json"))
 
     def test_lens_distortion(self):
         # Undistorting barrel distortion widens the picture past the frame;

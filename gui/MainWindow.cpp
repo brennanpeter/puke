@@ -101,6 +101,20 @@ MainWindow::MainWindow() {
     file->addAction("&Save", this, [this] { save(); })->setShortcut(QKeySequence::Save);
     file->addAction("Save &As...", this, [this] { saveAs(); })->setShortcut(QKeySequence::SaveAs);
     file->addSeparator();
+    file->addAction("Import &Camera...", this, [this] {
+        const QString path = QFileDialog::getOpenFileName(
+            this, "Import camera", {}, "Cameras from puke's Blender script (*.json);;All files (*)");
+        if (path.isEmpty()) return;
+        const puke::Node* sel = doc_->selected();
+        const QPointF pos = sel && sel->position() ? QPointF((*sel->position())[0] + 150, (*sel->position())[1])
+                                                   : QPointF(0, 0);
+        try {
+            doc_->importCamera(path.toStdString(), pos);
+        } catch (const puke::Error& e) {
+            QMessageBox::warning(this, "Import camera", QString::fromStdString(e.what()));
+        }
+    });
+    file->addSeparator();
     file->addAction("&Quit", this, &QWidget::close)->setShortcut(QKeySequence::Quit);
 
     // --- Edit

@@ -22,8 +22,9 @@ using Entry = Snapshot::Entry;
 // making sure any exception names the node it came from.
 template <typename F>
 auto inNode(const Entry& e, const char* stage, F&& f, std::span<const ImageInfo* const> inputInfos = {},
-            const CurveMap* curves = nullptr, std::span<const InputAtFrame> otherFrames = {}) {
-    ParamScope scope(*e.node, *e.params, inputInfos, curves, otherFrames);
+            const CurveMap* curves = nullptr, std::span<const InputAtFrame> otherFrames = {},
+            std::span<const InputParams> inputParams = {}) {
+    ParamScope scope(*e.node, *e.params, inputInfos, curves, otherFrames, inputParams);
     try {
         return f();
     } catch (const Error&) {
@@ -31,6 +32,17 @@ auto inNode(const Entry& e, const char* stage, F&& f, std::span<const ImageInfo*
     } catch (const std::exception& ex) {
         throw Error(e.node->name() + ": " + stage + " failed: " + ex.what());
     }
+}
+
+// Each node's inputs' nodes and parameters, from a snapshot at the frame
+// rendering (Node::inputParams()).
+std::vector<std::vector<InputParams>> inputParamsOf(const Snapshot& snap) {
+    const auto& entries = snap.entries();
+    std::vector<std::vector<InputParams>> out(entries.size());
+    for (std::size_t i = 0; i < entries.size(); ++i)
+        for (int in : entries[i].inputs)
+            out[i].push_back(in >= 0 ? InputParams{entries[in].node, entries[in].params.get()} : InputParams{});
+    return out;
 }
 
 // Floor division, so negative coordinates land in the right tile.
@@ -96,6 +108,7 @@ std::vector<ImageInfo> computeInfos(const Snapshot& animated, const RenderContex
     const Snapshot snap = animated.at(ctx.frame);
     const auto& entries = snap.entries();
     std::vector<ImageInfo> infos(entries.size());
+    const auto inputParams = inputParamsOf(snap);
     std::vector<const ImageInfo*> ins;
     for (std::size_t i = 0; i < entries.size(); ++i) {
         const Entry& e = entries[i];
@@ -115,7 +128,8 @@ std::vector<ImageInfo> computeInfos(const Snapshot& animated, const RenderContex
             otherInfos.push_back(computeInfos(animated.upTo(e.inputs[j]), atFrame(ctx, f)).back());
             others.push_back({j, f, nullptr, &otherInfos.back()});
         }
-        infos[i] = inNode(e, "info", [&] { return e.node->computeInfo(ctx, ins); }, {}, curves, others);
+        infos[i] = inNode(e, "info", [&] { return e.node->computeInfo(ctx, ins); }, {}, curves, others,
+                          inputParams[i]);
     }
     return infos;
 }
@@ -267,6 +281,7 @@ Image Engine::renderSnapshot(const Snapshot& animated, const RenderContext& ctx,
     const int n = static_cast<int>(entries.size());
     // Each node's animated parameters, for Node::paramAt().
     auto curvesOf = [&](int i) { return animated.entries()[i].curves.get(); };
+    const auto inputParams = inputParamsOf(snap);
 
     // Regions and cache lookups, top-down. Reverse topological order
     // guarantees every consumer of a node has added its request before that
@@ -319,7 +334,7 @@ Image Engine::renderSnapshot(const Snapshot& animated, const RenderContext& ctx,
             if (k < 0) continue;
             const InputFrames frames = inputFrames(e, curvesOf(i), ctx, j);
             const Box need = inNode(e, "region", [&] { return node->inputRegion(ctx, j, misses); }, inputInfos[i],
-                                    curvesOf(i));
+                                    curvesOf(i), {}, inputParams[i]);
             if (frames.current) regions[k] = regions[k].unite(need);
             for (double f : frames.others) otherFrames[i].push_back({j, k, f, need});
         }
@@ -388,7 +403,7 @@ Image Engine::renderSnapshot(const Snapshot& animated, const RenderContext& ctx,
             auto computeTile = [&](const Box& tile) {
                 if (ctx.cancelled()) throw Cancelled();  // the pool skips the tiles left
                 Image img = inNode(e, "render", [&] { return node->compute(ctx, tile, ins); }, inputInfos[i],
-                                   curvesOf(i), others);
+                                   curvesOf(i), others, inputParams[i]);
                 if (img.region() != tile || img.channels() != infos[i].channels)
                     throw Error(node->name() + ": " + node->typeName() +
                                 " node returned a different region or channel list than requested");

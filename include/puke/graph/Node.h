@@ -98,6 +98,13 @@ struct InputAtFrame {
 
 class Node;
 
+// An input node and its parameters as the render sees them (at its frame),
+// for nodes that read another node's settings: a Card reads its Camera's.
+struct InputParams {
+    const Node* node = nullptr;
+    const ParamMap* params = nullptr;
+};
+
 // While one of these is alive, params() on `node` *in this thread* returns
 // `params` instead of the node's live values. The engine sets one around
 // every hook it calls, so a render only ever sees the parameter values of
@@ -107,11 +114,13 @@ class Node;
 // which can read them with Node::inputInfo() (a Reformat needs its input's
 // display window to know how much it scales); the snapshot's curves, for
 // Node::paramAt(); and its inputs at other frames, for Node::inputAt() (in
-// compute()) and Node::inputInfoAt() (in computeInfo() and compute()).
+// compute()) and Node::inputInfoAt() (in computeInfo() and compute());
+// and its inputs' parameters, for Node::inputParams().
 class ParamScope {
 public:
     ParamScope(const Node& node, const ParamMap& params, std::span<const ImageInfo* const> inputInfos = {},
-               const CurveMap* curves = nullptr, std::span<const InputAtFrame> otherFrames = {});
+               const CurveMap* curves = nullptr, std::span<const InputAtFrame> otherFrames = {},
+               std::span<const InputParams> inputParams = {});
     ~ParamScope();
     ParamScope(const ParamScope&) = delete;
     ParamScope& operator=(const ParamScope&) = delete;
@@ -122,6 +131,7 @@ private:
     std::span<const ImageInfo* const> prevInputs_;
     const CurveMap* prevCurves_;
     std::span<const InputAtFrame> prevOtherFrames_;
+    std::span<const InputParams> prevInputParams_;
 };
 
 // Base class for all nodes.
@@ -268,6 +278,12 @@ public:
     // a node showing another frame (a time offset) can take its data window
     // from there. nullptr like inputAt().
     const ImageInfo* inputInfoAt(int index, double frame) const;
+    // Input `index`'s node and its parameters at the frame rendering
+    // (animated ones evaluated), for a node that reads another's settings:
+    // only inside the engine's calls to computeInfo(), inputRegion() and
+    // compute(). Throws if it's unconnected, or called anywhere else. The
+    // cache key already covers them (they're upstream).
+    InputParams inputParams(int index) const;
 
     // --- evaluation hooks (called by Engine) ---
     virtual ImageInfo computeInfo(const RenderContext& ctx,

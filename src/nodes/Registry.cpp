@@ -4,6 +4,7 @@
 #include <map>
 
 #include "puke/nodes/BackdropNode.h"
+#include "puke/nodes/CameraNodes.h"
 #include "puke/nodes/ColorSpaceNode.h"
 #include "puke/nodes/ConstantNode.h"
 #include "puke/nodes/CornerPinNode.h"
@@ -44,6 +45,8 @@ const std::map<std::string, Factory>& registry() {
         {"AddGrain", make<AddGrainNode>()},
         {"Backdrop", make<BackdropNode>()},
         {"Blur", make<BlurNode>()},
+        {"Camera", make<CameraNode>()},
+        {"Card", make<CardNode>()},
         {"ColorSpace", make<ColorSpaceNode>()},
         {"Constant", make<ConstantNode>()},
         {"CornerPin", make<CornerPinNode>()},

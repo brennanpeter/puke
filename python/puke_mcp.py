@@ -197,6 +197,15 @@ class LocalBackend:
 
         self._edit(go)
 
+    def import_camera(self, path, name) -> str:
+        def go():
+            n = self.graph.import_camera(str(path), name)
+            placed = [m.position for m in self.graph.nodes if m.position is not None and m is not n]
+            n.position = (max((p[0] for p in placed), default=-150) + 150, 0)
+            return n.name
+
+        return self._edit(go)
+
     def make_corner_pin(self, tracker, name) -> str:
         """A CornerPin following a four-point Tracker or a PlanarTracker, as
         puke_gui's makes it (Document::cornerPinFromTracker): from the tracks
@@ -399,6 +408,9 @@ class GuiBackend:
 
     def make_corner_pin(self, tracker, name) -> str:
         return self.call("make_corner_pin", tracker=tracker, name=name)["name"]
+
+    def import_camera(self, path, name) -> str:
+        return self.call("import_camera", path=str(path), name=name)["name"]
 
     def connect(self, source, target, input) -> None:
         self.call("connect", source=source, target=target, input=input)
@@ -720,6 +732,29 @@ def build_server(session: Session) -> MCPServer:
         reference frame) to its input, or set its from corners to that image's corners instead. invert on
         the CornerPin stabilizes instead."""
         return summarize(s.node(s.backend.make_corner_pin(tracker, name)))
+
+    @mcp.tool()
+    def import_camera(path: str, name: str | None = None) -> dict[str, Any]:
+        """Makes a Camera node from a camera exported from Blender with puke's script
+        (tools/blender/puke_export_camera.py; in Blender: File > Export > puke Camera): its position,
+        rotation and lens, keyed on every frame that moves. Plug it into a Card's camera input (input 1),
+        with the image for the card in input 0, and merge the Card over the plate. Blender's
+        coordinates carry over: Z up, rotations in degrees as Blender shows them."""
+        p = s.check_path(path, "camera file")
+        camera = s.node(s.backend.import_camera(p, name))
+        out: dict[str, Any] = {"camera": summarize(camera)}
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            frames = [f["frame"] for f in doc["frames"]]
+            out["frames"] = [min(frames), max(frames)]
+            w, h = doc.get("resolution", [0, 0])
+        except (OSError, ValueError, KeyError, TypeError):
+            return out
+        pw, ph = s.graph.format
+        if w and h and abs(w / h - pw / ph) > 0.01:
+            out["warning"] = (f"exported at {w}x{h}, but the project's format is {pw}x{ph}: the camera sees "
+                              "the project's frame, so cards won't line up until set_project matches its shape")
+        return out
 
     @mcp.tool()
     def connect(source: str, target: str, input: int = 0) -> dict[str, Any]:
