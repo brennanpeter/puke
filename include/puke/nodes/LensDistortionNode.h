@@ -27,8 +27,8 @@ namespace puke {
 //   model           (choice, "polynomial") "polynomial" or "divisions"
 //   k1, k2, k3      (number, 0)            the model's coefficients (k3:
 //                                          polynomial only)
-//   focal_length    (number, 35)           in millimetres
-//   sensor_width    (number, 36)           in millimetres
+//   focal_length    (number, 24)           in millimetres (defaults:
+//   sensor_width    (number, 35)           in millimetres  Blender's)
 //   optical_center  (vec2, 0 0)            where the lens's axis is, as
 //                                          Blender gives it: -1 to 1 across
 //                                          the frame, 0 the middle, y up

@@ -118,7 +118,7 @@ Settings settings(const Node& node, const Box& frame) {
         throw Error(node.name() + ": mode must be undistort or distort, not '" + mode + "'");
     if (model != "polynomial" && model != "divisions")
         throw Error(node.name() + ": model must be polynomial or divisions, not '" + model + "'");
-    const double focal = node.numberParam("focal_length", 35), sensor = node.numberParam("sensor_width", 36);
+    const double focal = node.numberParam("focal_length", 24), sensor = node.numberParam("sensor_width", 35);
     if (focal <= 0) throw Error(node.name() + ": focal_length must be more than 0");
     if (sensor <= 0) throw Error(node.name() + ": sensor_width must be more than 0");
     return {mode == "undistort",
@@ -175,8 +175,8 @@ std::vector<ParamSpec> LensDistortionNode::paramSpecs() const {
         make("k1", Kind::Double, 0.0, "First coefficient (polynomial: negative is barrel, positive pincushion)", -1, 1),
         make("k2", Kind::Double, 0.0, "Second coefficient", -1, 1),
         make("k3", Kind::Double, 0.0, "Third coefficient (polynomial only)", -1, 1),
-        make("focal_length", Kind::Double, 35.0, "Lens focal length, in millimetres (as in Blender)", 1, 300),
-        make("sensor_width", Kind::Double, 36.0, "Camera sensor width, in millimetres (as in Blender)", 1, 100),
+        make("focal_length", Kind::Double, 24.0, "Lens focal length, in millimetres (as in Blender)", 1, 300),
+        make("sensor_width", Kind::Double, 35.0, "Camera sensor width, in millimetres (as in Blender)", 1, 100),
         make("optical_center", Kind::Vec2, Vec2{0, 0},
              "Where the lens's axis is, as Blender gives it: -1 to 1 across the frame, 0 the middle, y up", -1, 1),
         choice("filter", {"nearest", "bilinear", "cubic"}, "cubic", "Resampling filter"),
