@@ -368,6 +368,7 @@ puke::Node& Document::createNode(const std::string& type, QPointF position, puke
     // A frame hold holds the frame the user is on. A tracker starts there
     // too (stabilizing to it), with its track in the middle of the frame.
     if (type == "FrameHold") node->setParam("frame", frame_);
+    if (type == "VectorWarp") node->setParam("reference_frame", frame_);  // paint is made on the frame you're on
     if (type == "PlanarTracker") {
         node->setParam("reference_frame", frame_);
         placeCorners(*node, settings().format.box());

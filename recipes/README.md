@@ -20,6 +20,7 @@ checks.
 | [Matching the plate's grain](grain-matching/recipe.md) | Clean elements grained like the footage, measured from the plate |
 | [Denoise and regrain](denoise-regrain/recipe.md) | Comp on a denoised plate, then put the plate's own grain back |
 | [Screen replacement in perspective](screen-replacement/recipe.md) | A picture pinned to a screen seen at an angle, tracked by four markers, with the plate's focus |
+| [Paint that follows skin](paint-that-follows/recipe.md) | A scar painted on one frame that bends and moves with a turning face, and takes the shot's light |
 
 ## The footage
 

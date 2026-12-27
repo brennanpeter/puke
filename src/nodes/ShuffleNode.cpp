@@ -17,9 +17,12 @@ const std::vector<std::string> kSources{"R", "G", "B", "A", "0", "1", "2:R", "2:
 std::vector<ParamSpec> ShuffleNode::paramSpecs() const {
     using namespace specs;
     std::vector<ParamSpec> out;
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 4; ++i) {
         out.push_back(choice(kParams[i], kSources, kOut[i],
-                             std::string("Where the output's ") + kOut[i] + " comes from (2:… is the second input)"));
+                             std::string("Where the output's ") + kOut[i] +
+                                 " comes from (2:… is the second input; any channel name, such as forward.u)"));
+        out.back().openChoice = true;  // any channel the inputs have
+    }
     return out;
 }
 
@@ -27,9 +30,8 @@ std::array<std::string, 4> ShuffleNode::sources() const {
     std::array<std::string, 4> s;
     for (int i = 0; i < 4; ++i) {
         s[i] = param<std::string>(kParams[i], kOut[i]);
-        if (std::find(kSources.begin(), kSources.end(), s[i]) == kSources.end())
-            throw Error(name() + ": " + kParams[i] + " can't come from '" + s[i] +
-                        "' (use R, G, B, A, 0, 1, 2:R, 2:G, 2:B or 2:A)");
+        if (s[i].empty() || s[i] == "2:")
+            throw Error(name() + ": " + kParams[i] + " needs a channel (R, G, B, A, 0, 1, or 2: and a channel)");
     }
     return s;
 }
@@ -46,6 +48,18 @@ ImageInfo ShuffleNode::computeInfo(const RenderContext&, std::span<const ImageIn
         if (inputs.size() < 2 || !inputs[1])
             throw Error(name() + ": takes a channel from input 2, which isn't connected");
         info.dataWindow = info.dataWindow.unite(inputs[1]->dataWindow);
+    }
+    // A channel other than R, G, B or A must be there (a typo would
+    // otherwise give black without a word).
+    const auto srcs = sources();
+    for (int i = 0; i < 4; ++i) {
+        if (std::find(kSources.begin(), kSources.end(), srcs[i]) != kSources.end()) continue;
+        const bool second = srcs[i].starts_with("2:");
+        const ImageInfo* from = second ? inputs[1] : inputs[0];
+        const std::string channel = second ? srcs[i].substr(2) : srcs[i];
+        if (std::find(from->channels.begin(), from->channels.end(), channel) == from->channels.end())
+            throw Error(name() + ": " + kParams[i] + " can't come from '" + channel + "': input " +
+                        (second ? "2" : "1") + " has no such channel");
     }
     // RGBA always, other channels after.
     ChannelList channels{"R", "G", "B", "A"};

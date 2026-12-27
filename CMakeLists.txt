@@ -60,6 +60,7 @@ add_library(puke_core
     src/nodes/LensDistortionNode.cpp
     src/nodes/CameraNodes.cpp
     src/nodes/MotionVectorsNode.cpp
+    src/nodes/VectorWarpNode.cpp
     src/nodes/TimeNodes.cpp
     src/nodes/TrackerNode.cpp
     src/nodes/PlanarTrackerNode.cpp

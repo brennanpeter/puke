@@ -188,7 +188,13 @@ static void testShuffle() {
     CHECK(matte.computeCalls == 0);
 
     sh2.setParam("alpha", std::string("Z"));
-    CHECK_THROWS(e.info(sh2, {}), "Shuffle2: alpha can't come from 'Z'");
+    CHECK_THROWS(e.info(sh2, {}), "Shuffle2: alpha can't come from 'Z': input 1 has no such channel");
+    sh2.setParam("alpha", std::string("2:Z"));
+    CHECK_THROWS(e.info(sh2, {}), "Shuffle2: alpha can't come from 'Z': input 2 has no such channel");
+
+    // Any channel by name (motion vectors, say), into RGBA to view it.
+    sh.setParam("red", std::string("Z"));
+    CHECK(renderChecked(sh).pixel(3, 5)[0] == coord(3, 5, 4));
 }
 
 static void testPremult() {
@@ -1760,6 +1766,79 @@ static void testMotionVectors() {
     CHECK_THROWS(Engine().info(mv, ctx), "MotionVectors1: quality must be fast, medium or fine, not 'best'");
 }
 
+static void testVectorWarp() {
+    // A dot made on frame 3 of the Panel (whose every pixel's motion is
+    // known) follows the panel to frames 1 and 5 through MotionVectors.
+    Graph g;
+    auto& panel = g.create<Panel>("Panel", false);
+    Node& mv = add(g, "MotionVectors", "MotionVectors1");
+    g.connect(panel, mv, 0);
+    const Vec2 at3{80, 60};
+    auto& dot = g.create<SourceNode>("Dot", Box{76, 56, 84, 64}, ChannelList{"A"},
+                                     [&](int x, int y, int) { return std::hypot(x + 0.5 - at3[0], y + 0.5 - at3[1]) < 3 ? 1.0f : 0.0f; },
+                                     Box{0, 0, 160, 120});
+    Node& warp = add(g, "VectorWarp", "VectorWarp1");
+    g.connect(dot, warp, 0);
+    g.connect(mv, warp, 1);
+    warp.setParam("reference_frame", 3);
+    // Where the dot's centre is, by the panel's own motion, and in the output.
+    auto truth = [&](double frame) {
+        const auto onSquare = *Panel::view(3).inverse().apply(at3[0], at3[1]);
+        const auto p = *Panel::view(frame).apply(onSquare[0], onSquare[1]);
+        return Vec2{p[0], p[1]};
+    };
+    auto centre = [&](double frame) {
+        RenderContext ctx;
+        ctx.frame = frame;
+        const Image img = renderChecked(warp, ctx);
+        double sx = 0, sy = 0, sw = 0;
+        for (int y = img.region().y0; y < img.region().y1; ++y)
+            for (int x = img.region().x0; x < img.region().x1; ++x) {
+                const double w = img.pixel(x, y)[0];
+                sx += w * (x + 0.5), sy += w * (y + 0.5), sw += w;
+            }
+        return Vec2{sx / sw, sy / sw};
+    };
+    CHECK(closeTo(centre(3), at3, 0.01));            // the reference frame: as it is
+    CHECK(closeTo(centre(5), truth(5), 0.4));        // later: backward vectors
+    CHECK(closeTo(centre(1), truth(1), 0.4));        // earlier: forward vectors
+    CHECK(!closeTo(truth(5), at3, 3));               // (and it did move)
+    RenderContext at5;
+    at5.frame = 5;
+    CHECK(Engine().info(warp, at5).dataWindow == (Box{0, 0, 160, 120}));
+
+    // The src is read on the reference frame only: here it's white there
+    // and black everywhere else, and the warp shows white.
+    Node& keyed = add(g, "Constant", "Keyed");
+    Curve light;
+    light.setKey(2, Color{0, 0, 0, 0}, Curve::Interp::Constant);
+    light.setKey(3, Color{1, 1, 1, 1}, Curve::Interp::Constant);
+    light.setKey(4, Color{0, 0, 0, 0}, Curve::Interp::Constant);
+    keyed.setCurve("color", light);
+    g.connect(keyed, warp, 0);
+    CHECK(Engine().render(warp, at5, Box{80, 60, 81, 61}).pixel(80, 60)[3] > 0.999f);
+
+    // A path leaving the frame finds nothing: a point near the left edge,
+    // where the background slides 3 pixels left a frame, has come from
+    // outside the frame by frame 1 (seen from frame 5, forward).
+    Node& white = add(g, "Constant", "White");
+    white.setParam("color", Color{1, 1, 1, 1});
+    g.connect(white, warp, 0);
+    warp.setParam("reference_frame", 5);
+    RenderContext at1;
+    at1.frame = 1;
+    CHECK(Engine().render(warp, at1, Box{1, 100, 2, 101}).pixel(1, 100)[3] == 0.0f);
+    CHECK(Engine().render(warp, at1, Box{30, 100, 31, 101}).pixel(30, 100)[3] > 0.999f);
+
+    // Errors: vectors without vector channels, and too far to follow.
+    Node& plain = add(g, "Constant", "Plain");
+    g.connect(plain, warp, 1);
+    CHECK_THROWS(Engine().info(warp, at1), "VectorWarp1: the vectors input has no forward.u channel");
+    g.connect(mv, warp, 1);
+    warp.setParam("reference_frame", 2000);
+    CHECK_THROWS(Engine().info(warp, at1), "VectorWarp1: frame 1 is more than 1000 frames from the reference frame");
+}
+
 static void testCornerPin() {
     Graph g;
     // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
@@ -1858,6 +1937,7 @@ int main() {
         testCameraAndCard();
         testCameraFile();
         testMotionVectors();
+        testVectorWarp();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

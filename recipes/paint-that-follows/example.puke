@@ -1,0 +1,121 @@
+{
+  "format": "puke",
+  "version": 1,
+  "settings": {
+    "first_frame": 380,
+    "last_frame": 427,
+    "fps": 24.0,
+    "format": {
+      "width": 1920,
+      "height": 1012
+    }
+  },
+  "nodes": [
+    {
+      "name": "Plate",
+      "type": "Read",
+      "inputs": [],
+      "params": {
+        "file": "../footage/08_3a/08_3a_#####.exr",
+        "first": 380,
+        "last": 427
+      },
+      "position": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "Vectors",
+      "type": "MotionVectors",
+      "inputs": [
+        "Plate"
+      ],
+      "params": {},
+      "position": [
+        0.0,
+        100.0
+      ]
+    },
+    {
+      "name": "Scar",
+      "type": "Roto",
+      "inputs": [],
+      "params": {
+        "color": [
+          0.55,
+          0.36,
+          0.34,
+          1.0
+        ],
+        "feather": 2.0,
+        "output": "rgba",
+        "shape": "M 830 205 L 905 228 L 903 236 L 828 213 Z"
+      },
+      "position": [
+        200.0,
+        0.0
+      ]
+    },
+    {
+      "name": "Follow",
+      "type": "VectorWarp",
+      "inputs": [
+        "Scar",
+        "Vectors"
+      ],
+      "params": {
+        "reference_frame": 404
+      },
+      "position": [
+        200.0,
+        100.0
+      ]
+    },
+    {
+      "name": "White",
+      "type": "Constant",
+      "inputs": [],
+      "params": {
+        "color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "position": [
+        400.0,
+        100.0
+      ]
+    },
+    {
+      "name": "Multiplier",
+      "type": "Merge",
+      "inputs": [
+        "White",
+        "Follow"
+      ],
+      "params": {},
+      "position": [
+        400.0,
+        200.0
+      ]
+    },
+    {
+      "name": "Comp",
+      "type": "Merge",
+      "inputs": [
+        "Plate",
+        "Multiplier"
+      ],
+      "params": {
+        "operation": "multiply"
+      },
+      "position": [
+        0.0,
+        300.0
+      ]
+    }
+  ]
+}

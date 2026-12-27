@@ -324,8 +324,17 @@ In planned order. Items further down are less settled.
 - Done: **MotionVectors** (step 1 of 4): forward and backward vectors
   as channels, with OpenCV's DIS (fast, medium or fine). OpenCV is now a
   required dependency (core, imgproc and video only).
-- Next, in order: VectorWarp (paint and textures that follow) with a
-  recipe; Retime and Denoise using the vectors; vector motion blur.
+- Done: **VectorWarp** (step 2): an image made on a reference frame
+  follows the vectors to every other frame (paint, textures, fixes on
+  skin and cloth), with the "Paint that follows skin" recipe. Shuffle
+  now takes any channel by name, to view vectors. On the recipe's shot
+  the paint stays within 0.5 pixels of a Tracker for 12 frames each way,
+  2 at 23.
+- Next, in order: Retime and Denoise using the vectors; vector motion
+  blur.
+- Later: MotionVectors working out only the direction asked for
+  (VectorWarp uses one, and pays for both); holding paint out where
+  something passes in front (occlusion).
 - Dense motion vectors between frames, with OpenCV (DIS optical flow;
   agreed as a dependency for this). Gives SmartVector-style warping
   (paint or a texture on one frame following tattoos, flags, fabric),
