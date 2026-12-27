@@ -10,6 +10,7 @@
 #include "puke/nodes/DespillNode.h"
 #include "puke/nodes/GrainNodes.h"
 #include "puke/nodes/KeyerNode.h"
+#include "puke/nodes/LensDistortionNode.h"
 #include "puke/nodes/STMapNode.h"
 #include "puke/nodes/ShuffleNode.h"
 #include "puke/nodes/TimeNodes.h"
@@ -55,6 +56,7 @@ const std::map<std::string, Factory>& registry() {
         {"FrameHold", make<FrameHoldNode>()},
         {"Grade", make<GradeNode>()},
         {"Keyer", make<KeyerNode>()},
+        {"LensDistortion", make<LensDistortionNode>()},
         {"Merge", make<MergeNode>()},
         {"PlanarTracker", make<PlanarTrackerNode>()},
         {"Premult", make<PremultNode>()},

@@ -14,6 +14,7 @@
 #include "puke/core/Homography.h"
 #include "puke/nodes/BlurNode.h"
 #include "puke/nodes/GrainNodes.h"
+#include "puke/nodes/LensDistortionNode.h"
 #include "puke/nodes/PlanarTrackerNode.h"
 #include "puke/nodes/Registry.h"
 #include "puke/nodes/TimeNodes.h"
@@ -1486,6 +1487,92 @@ static void testSTMap() {
     CHECK_THROWS(Engine().info(st, {}), "STMap1: the ST map has no channel 'forward.u' for u");
 }
 
+static void testLensDistortion() {
+    // Blender's formulas, worked out here by hand: a 200 x 100 frame, a 35 mm
+    // lens on a 36 mm sensor (so the focal length is 194.4 pixels), the
+    // optical centre a little right of and above the middle.
+    const Box frame{0, 0, 200, 100};
+    const double f = 35.0 * 200 / 36, cx = 100 + 100 * 0.1, cy = 50 - 50 * 0.2;
+    const Lens poly(Lens::Model::Polynomial, -0.2, 0.05, 0.01, 35, 36, {0.1, 0.2}, frame);
+    const Vec2 p{180, 20};
+    const double x = (p[0] - cx) / f, y = (p[1] - cy) / f, r2 = x * x + y * y;
+    const double scale = 1 - 0.2 * r2 + 0.05 * r2 * r2 + 0.01 * r2 * r2 * r2;
+    const auto d = poly.distort(p);
+    CHECK(d && closeTo(*d, {cx + x * scale * f, cy + y * scale * f}, 1e-9));
+    CHECK(closeTo(*poly.undistort(*d), p, 1e-6));  // and back
+    CHECK(closeTo(*poly.distort({cx, cy}), {cx, cy}, 1e-12));  // the centre stays put
+    const Lens div(Lens::Model::Divisions, -0.2, 0.05, 0.5, 35, 36, {0.1, 0.2}, frame);  // (k3 isn't used)
+    const double h = 1 - 0.2 * r2 + 0.05 * r2 * r2;
+    CHECK(closeTo(*div.distort(p), {cx + x / h * f, cy + y / h * f}, 1e-9));
+    CHECK(closeTo(*div.undistort(*div.distort(p)), p, 1e-6));
+    // Strong barrel distortion folds back on itself: nothing out there.
+    const Lens strong(Lens::Model::Polynomial, -1, 0, 0, 35, 36, {0, 0}, frame);  // folds at r = 1/sqrt(3)
+    CHECK(strong.distort({100 + 0.5 * f, 50}) && !strong.distort({100 + 0.6 * f, 50}));
+    CHECK(!strong.undistort({100 + 0.4 * f, 50}));  // further out than the fold reaches (0.385 f)
+    CHECK(strong.reach(true) && !poly.reach(true));
+
+    Graph g;
+    // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
+    auto& src = g.create<SourceNode>("Src", frame, ChannelList{"R", "A"},
+                                     [](int x, int y, int c) { return c == 1 ? 1.0f : float(x + 100 * y); }, frame);
+    auto gradientAt = [](Vec2 q) { return (q[0] - 0.5) + 100 * (q[1] - 0.5); };
+    Node& lens = add(g, "LensDistortion", "LensDistortion1");
+    g.connect(src, lens, 0);
+    lens.setParam("filter", std::string("bilinear"));
+    CHECK(renderChecked(lens).region() == frame);  // no distortion: as it is
+
+    // Undistorting barrel distortion: each pixel shows the input where the
+    // lens puts it, and the picture spreads out past the frame (overscan).
+    lens.setParam("k1", -0.2);
+    lens.setParam("optical_center", Vec2{0.1, 0.2});
+    const Lens barrel(Lens::Model::Polynomial, -0.2, 0, 0, 35, 36, {0.1, 0.2}, frame);
+    const Image straight = renderChecked(lens);
+    CHECK(std::fabs(straight.pixel(150, 30)[0] - gradientAt(*barrel.distort({150.5, 30.5}))) < 0.01);
+    const ImageInfo wide = Engine().info(lens, {});
+    CHECK(wide.displayWindow == frame && wide.dataWindow.x0 < -2 && wide.dataWindow.x1 > 202 &&
+          wide.dataWindow.y0 < -1 && wide.dataWindow.y1 > 101);
+
+    // Distorting it back gives the input again, overscan and all.
+    Node& back = add(g, "LensDistortion", "Back");
+    g.connect(lens, back, 0);
+    back.setParam("mode", std::string("distort"));
+    back.setParam("filter", std::string("bilinear"));
+    back.setParam("k1", -0.2);
+    back.setParam("optical_center", Vec2{0.1, 0.2});
+    const Image again = renderChecked(back);
+    // (Its data window holds the frame, and a little more: the box round a bent picture.)
+    CHECK(again.region().intersect(frame) == frame && again.region().padded(-10).intersect(frame) != frame);
+    bool same = true;
+    for (auto [x, y] : {std::pair{5, 5}, std::pair{100, 50}, std::pair{194, 94}, std::pair{3, 90}})
+        same = same && std::fabs(again.pixel(x, y)[0] - (x + 100 * y)) < 0.05;
+    CHECK(same);
+
+    // Folded back: past the fold, nothing (not a mirror image).
+    lens.setParam("k1", -1.0);
+    lens.setParam("optical_center", Vec2{0, 0});
+    lens.setParam("mode", std::string("distort"));
+    const Image folded = renderChecked(lens);
+    CHECK(folded.pixel(100, 50)[1] == 1.0f && Engine().render(lens, {}, Box{0, 0, 1, 1}).pixel(0, 0)[1] == 0.0f);
+
+    // At a proxy scale, the same lens on the smaller frame: half the overscan.
+    Node& flat = add(g, "Constant", "Flat");
+    flat.setParam("format", std::string("custom"));
+    flat.setParam("size", Vec2{200, 100});
+    Node& lens2 = add(g, "LensDistortion", "LensDistortion2");
+    g.connect(flat, lens2, 0);
+    lens2.setParam("k1", -0.2);
+    RenderContext half;
+    half.scale = 0.5;
+    const Box full = Engine().info(lens2, {}).dataWindow, small = Engine().info(lens2, half).dataWindow;
+    CHECK(std::abs(small.x0 - full.x0 / 2) <= 2 && std::abs(small.x1 - full.x1 / 2) <= 2);
+
+    lens2.setParam("model", std::string("brown"));
+    CHECK_THROWS(Engine().info(lens2, {}), "LensDistortion2: model must be polynomial or divisions, not 'brown'");
+    lens2.setParam("model", std::string("polynomial"));
+    lens2.setParam("focal_length", 0.0);
+    CHECK_THROWS(Engine().info(lens2, {}), "LensDistortion2: focal_length must be more than 0");
+}
+
 static void testCornerPin() {
     Graph g;
     // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
@@ -1580,6 +1667,7 @@ int main() {
         testHomography();
         testCornerPin();
         testSTMap();
+        testLensDistortion();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

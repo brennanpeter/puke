@@ -36,6 +36,7 @@ add_library(puke_core
     src/nodes/RotoNode.cpp
     src/nodes/ShuffleNode.cpp
     src/nodes/STMapNode.cpp
+    src/nodes/LensDistortionNode.cpp
     src/nodes/TimeNodes.cpp
     src/nodes/TrackerNode.cpp
     src/nodes/PlanarTrackerNode.cpp

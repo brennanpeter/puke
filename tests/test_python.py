@@ -58,7 +58,7 @@ class TempDirTest(unittest.TestCase):
 class GraphTests(unittest.TestCase):
     def test_node_types(self):
         types = puke.node_types()
-        builtin = ["AddGrain", "Backdrop", "Blur", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "FrameBlend", "FrameHold", "Grade", "Keyer", "Merge", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "STMap", "Shuffle", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "Write"]
+        builtin = ["AddGrain", "Backdrop", "Blur", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "FrameBlend", "FrameHold", "Grade", "Keyer", "LensDistortion", "Merge", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "STMap", "Shuffle", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "Write"]
         self.assertEqual(types[:len(builtin)], builtin)
         self.assertTrue(all(t.startswith("ofx:") for t in types[len(builtin):]))
 
@@ -580,6 +580,26 @@ class ProjectTests(TempDirTest):
         self.assertTrue(t2.animated("track") and t2.animated("track2"))
         with self.assertRaisesRegex(puke.Error, "only Tracker and PlanarTracker nodes track"):
             move.track(1, 3)
+
+    def test_lens_distortion(self):
+        # Undistorting barrel distortion widens the picture past the frame;
+        # distorting it again gives it back.
+        g = puke.Graph()
+        g.format = (160, 120)
+        bg = g.create("Constant", "BG", color=(0.2, 0.2, 0.2, 1))
+        disc = g.create("Roto", "Disc", output="rgba", feather=6,
+                        shape="M 150 20 L 158 20 L 158 30 L 150 30 Z")
+        g.connect(bg, disc)
+        straight = g.create("LensDistortion", "Straight", k1=-0.2, focal_length=24)
+        g.connect(disc, straight)
+        bent = g.create("LensDistortion", "Bent", k1=-0.2, focal_length=24, mode="distort")
+        g.connect(straight, bent)
+        e = puke.Engine()
+        window = e.info(straight).data_window
+        self.assertTrue(window.x0 < -1 and window.x1 > 161)
+        box = puke.Box(140, 10, 160, 40)
+        a, b = e.render(disc, region=box).stats()["R"], e.render(bent, region=box).stats()["R"]
+        self.assertAlmostEqual(a["mean"], b["mean"], delta=0.01)
 
     def test_planar_track(self):
         # A grainy (textured) frame, moving 1 pixel right and half down and

@@ -290,8 +290,13 @@ In planned order. Items further down are less settled.
 - Done: **STMap**: moves pixels by a UV map (v up, as in Blender and
   Nuke), so distortion from Blender, 3DEqualizer and others can be used
   as it is.
-- LensDistortion: the standard radial model, distort and undistort, with
-  overscan.
+- Done: **LensDistortion**: Blender's polynomial and divisions models
+  with its camera solve's numbers (focal length, sensor width, optical
+  centre, k1-k3), undistort and distort, with overscan in the data
+  window; where strong distortion folds back, no picture.
+- Later: a recipe (undistort, comp, redistort) once we have footage with
+  a known lens; Blender's Nuke and Brown models if anyone needs them; an
+  identity ST map from puke, for lenses puke can't model.
 
 ### 6. Camera import and cards
 - A Camera node read from a simple text export (Nuke's `.chan`, or a
