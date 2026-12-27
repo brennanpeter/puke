@@ -12,6 +12,7 @@
 #include "puke/engine/Engine.h"
 #include "puke/nodes/ReadNode.h"
 #include "puke/nodes/Registry.h"
+#include "puke/project/CameraFile.h"
 #include "puke/nodes/TrackerNode.h"
 #include "puke/project/Project.h"
 
@@ -429,6 +430,17 @@ puke::Node& Document::cornerPinFromTracker(const puke::TrackingNode& tracker) {
     }
     endEdit();
     return pin;
+}
+
+puke::Node& Document::importCamera(const std::string& path, QPointF position) {
+    const puke::CameraFile file = puke::readCameraFile(path);  // before anything changes
+    const QString text = "Import camera " + QString::fromStdString(std::filesystem::path(path).filename().string());
+    beginEdit(text);
+    puke::Node& camera = createNode("Camera", position);
+    for (const auto& [key, value] : file.values) setParam(camera, key, value);
+    for (const auto& [key, curve] : file.curves) editCurve(camera, key, curve, text);
+    endEdit();
+    return camera;
 }
 
 void Document::connectNodes(puke::Node& source, puke::Node& target, int input) {

@@ -37,6 +37,7 @@ add_library(puke_core
     src/nodes/ShuffleNode.cpp
     src/nodes/STMapNode.cpp
     src/nodes/LensDistortionNode.cpp
+    src/nodes/CameraNodes.cpp
     src/nodes/TimeNodes.cpp
     src/nodes/TrackerNode.cpp
     src/nodes/PlanarTrackerNode.cpp
@@ -55,6 +56,7 @@ add_library(puke_core
     src/nodes/BackdropNode.cpp
     src/nodes/BlurNode.cpp
     src/project/Project.cpp
+    src/project/CameraFile.cpp
     src/color/ColorConfig.cpp
     src/color/Display.cpp
     src/ofx/OfxHost.cpp

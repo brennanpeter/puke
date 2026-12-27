@@ -72,6 +72,10 @@ public:
     // puke::cornerPinFromTracker), beside it in the graph, as one undo
     // step. Throws puke::Error unless the tracker has four points.
     puke::Node& cornerPinFromTracker(const puke::TrackingNode& tracker);
+    // A new Camera from a camera file exported from Blender (see
+    // puke::readCameraFile), keyed where it moves, as one undo step. Throws
+    // puke::Error if the file can't be read.
+    puke::Node& importCamera(const std::string& path, QPointF position);
     // Feeds `source` into `target`'s input (replacing what was there).
     // Throws puke::Error (e.g. for a cycle).
     void connectNodes(puke::Node& source, puke::Node& target, int input);

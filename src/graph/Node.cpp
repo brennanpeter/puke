@@ -15,6 +15,7 @@ thread_local const ParamMap* boundParams = nullptr;
 thread_local std::span<const ImageInfo* const> boundInputs;
 thread_local const CurveMap* boundCurves = nullptr;
 thread_local std::span<const InputAtFrame> boundOtherFrames;
+thread_local std::span<const InputParams> boundInputParams;
 
 // Whether the node declares `key` as a Double parameter. A whole number given
 // for one (300 from JSON or Python, rather than 300.0) is stored as a double:
@@ -27,14 +28,16 @@ bool isDoubleParam(const Node& node, const std::string& key) {
 }  // namespace
 
 ParamScope::ParamScope(const Node& node, const ParamMap& params, std::span<const ImageInfo* const> inputInfos,
-                       const CurveMap* curves, std::span<const InputAtFrame> otherFrames)
+                       const CurveMap* curves, std::span<const InputAtFrame> otherFrames,
+                       std::span<const InputParams> inputParams)
     : prevNode_(boundNode), prevParams_(boundParams), prevInputs_(boundInputs), prevCurves_(boundCurves),
-      prevOtherFrames_(boundOtherFrames) {
+      prevOtherFrames_(boundOtherFrames), prevInputParams_(boundInputParams) {
     boundNode = &node;
     boundParams = &params;
     boundInputs = inputInfos;
     boundCurves = curves;
     boundOtherFrames = otherFrames;
+    boundInputParams = inputParams;
 }
 
 ParamScope::~ParamScope() {
@@ -43,6 +46,7 @@ ParamScope::~ParamScope() {
     boundInputs = prevInputs_;
     boundCurves = prevCurves_;
     boundOtherFrames = prevOtherFrames_;
+    boundInputParams = prevInputParams_;
 }
 
 namespace {
@@ -62,6 +66,14 @@ const Image* Node::inputAt(int index, double frame) const {
 const ImageInfo* Node::inputInfoAt(int index, double frame) const {
     const InputAtFrame* f = findOtherFrame(this, index, frame);
     return f ? f->info : nullptr;
+}
+
+InputParams Node::inputParams(int index) const {
+    if (boundNode != this || boundInputParams.empty())
+        throw Error(name_ + ": inputParams() is only available while the engine renders this node");
+    if (index < 0 || index >= static_cast<int>(boundInputParams.size()) || !boundInputParams[index].node)
+        throw Error(name_ + ": input " + std::to_string(index) + " is not connected");
+    return boundInputParams[index];
 }
 
 const ImageInfo& Node::inputInfo(int index) const {

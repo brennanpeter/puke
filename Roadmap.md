@@ -299,12 +299,26 @@ In planned order. Items further down are less settled.
   identity ST map from puke, for lenses puke can't model.
 
 ### 6. Camera import and cards
-- A Camera node read from a simple text export (Nuke's `.chan`, or a
-  small Blender script we ship): Blender does the 3D tracking rather than
-  puke having its own solver.
-- Card: an image on a plane in 3D, rendered through the camera, for set
-  extensions, sky replacement and signs on flat surfaces. Geometry and
-  projection onto it later.
+- Done: **Camera** and **Card**. A Blender script
+  (`tools/blender/puke_export_camera.py`) exports the scene's camera,
+  baked on every frame, to JSON; File > Import Camera (or
+  `Graph.import_camera`, or the assistant's `import_camera`) makes a
+  Camera keyed where it moves. Card puts an image on a plane in 3D seen
+  through it. Blender's coordinates throughout (Z up, XYZ Euler degrees).
+  Checked against Blender's own projection, within a pixel, for a moving
+  camera, a zoom, portrait frames and each sensor fit.
+- Later:
+  - a recipe (sign or sky on a solved shot), once we have a shot solved
+    in Blender;
+  - exporting planes from Blender as Cards, so placing one there places
+    it in puke;
+  - the solve's lens distortion in the export, to set up LensDistortion;
+  - lens shift and non-square pixels (the script warns about them);
+  - card images much smaller on screen than they are can shimmer (no
+    filtering for shrinking yet; a Blur or Reformat before the Card
+    helps);
+  - several cards at once, in depth order (a Scene node), geometry, and
+    projecting the plate onto it.
 
 ### 7. Optical flow
 - Dense motion vectors between frames, with OpenCV (DIS optical flow;

@@ -11,8 +11,10 @@
 #include "TestUtil.h"
 #include "puke/engine/Engine.h"
 #include "puke/graph/Graph.h"
+#include "puke/project/CameraFile.h"
 #include "puke/core/Homography.h"
 #include "puke/nodes/BlurNode.h"
+#include "puke/nodes/CameraNodes.h"
 #include "puke/nodes/GrainNodes.h"
 #include "puke/nodes/LensDistortionNode.h"
 #include "puke/nodes/PlanarTrackerNode.h"
@@ -1573,6 +1575,123 @@ static void testLensDistortion() {
     CHECK_THROWS(Engine().info(lens2, {}), "LensDistortion2: focal_length must be more than 0");
 }
 
+static void testCameraAndCard() {
+    // A camera 5 units back along -Y, turned 90 degrees about X so it looks
+    // along +Y with Z up (Blender's front view), on a 200 x 100 frame: a
+    // 50 mm lens on a 36 mm sensor is 277.8 pixels of focal length.
+    const Box frame{0, 0, 200, 100};
+    const double f = 50.0 / 36 * 200;
+    Camera cam;
+    cam.translate = {0, -5, 0};
+    cam.rotate = {90, 0, 0};
+    CHECK(closeTo(*cam.project({0, 0, 0}, frame), {100, 50}, 1e-9));
+    CHECK(closeTo(*cam.project({1, 0, 0}, frame), {100 + f / 5, 50}, 1e-9));   // right is right
+    CHECK(closeTo(*cam.project({0, 0, 1}, frame), {100, 50 - f / 5}, 1e-9));   // up is up (y down in pixels)
+    CHECK(!cam.project({0, -6, 0}, frame));                                      // behind it
+    const Vec3 d = cam.ray(100 + f / 5, 50, frame);                              // and the ray back
+    CHECK(std::fabs(d[0] / d[1] - 0.2) < 1e-12 && std::fabs(d[2]) < 1e-12);
+    // Blender's XYZ order: X first, then Y, then Z (R = Rz Ry Rx).
+    const auto r = rotationMatrix({90, 0, 90});
+    // Local Z: X's turn takes it to -Y, then Z's to +X (the other order would leave it at -Y).
+    CHECK(std::fabs(r[0 * 3 + 2] - 1) < 1e-12 && std::fabs(r[1 * 3 + 2]) < 1e-12 && std::fabs(r[2 * 3 + 2]) < 1e-12);
+
+    Graph g;
+    RenderContext ctx;
+    ctx.format = {200, 100};
+    // The card's image: 100 x 50, a gradient (x + 100 y) that bilinear sampling reproduces exactly.
+    auto& src = g.create<SourceNode>("Src", Box{0, 0, 100, 50}, ChannelList{"R", "A"},
+                                     [](int x, int y, int c) { return c == 1 ? 1.0f : float(x + 100 * y); },
+                                     Box{0, 0, 100, 50});
+    Node& camera = add(g, "Camera", "Camera1");
+    camera.setParam("translate_y", -5.0);
+    camera.setParam("rotate_x", 90.0);
+    Node& card = add(g, "Card", "Card1");
+    g.connect(src, card, 0);
+    g.connect(camera, card, 1);
+    card.setParam("rotate_x", 90.0);  // stood up, facing the camera, 2 wide and 1 tall
+    card.setParam("filter", std::string("bilinear"));
+
+    // It covers the card's corners as the camera sees them: 100 +- f/5, 50 +- f/10.
+    const ImageInfo info = Engine().info(card, ctx);
+    CHECK(info.displayWindow == frame);
+    const Box& dw = info.dataWindow;
+    CHECK(dw.x0 <= 44 && dw.x0 >= 40 && dw.x1 >= 156 && dw.x1 <= 160 && dw.y0 <= 22 && dw.y0 >= 18 && dw.y1 >= 78 &&
+          dw.y1 <= 82);
+    // Each pixel shows the image where its ray meets the card.
+    const Image img = renderChecked(card, ctx);
+    auto expected = [&](int px, int py) {
+        const double X = (px + 0.5 - 100) / f * 5, Z = -(py + 0.5 - 50) / f * 5;
+        const double ix = (X / 2 + 0.5) * 100, iy = (0.5 - Z) * 50;
+        return (ix - 0.5) + 100 * (iy - 0.5);
+    };
+    bool right = true;
+    for (auto [x, y] : {std::pair{100, 50}, std::pair{60, 30}, std::pair{140, 70}, std::pair{70, 65}})
+        right = right && std::fabs(img.pixel(x, y)[0] - expected(x, y)) < 0.05 && img.pixel(x, y)[1] == 1.0f;
+    CHECK(right);
+    CHECK(img.pixel(dw.x0, dw.y0)[1] == 0.0f);  // outside the card: nothing
+
+    // The camera moving (keyed) moves the card the other way, frame by frame,
+    // with the cache on: the Card's tiles depend on its camera's values.
+    Curve slide;
+    slide.setKey(1, 0.0);
+    slide.setKey(2, 0.4);
+    camera.setCurve("translate_x", slide);
+    Engine cached({.cacheBytes = 1 << 24});
+    RenderContext at1 = ctx, at2 = ctx;
+    at1.frame = 1, at2.frame = 2;
+    const double a1 = cached.render(card, at1, Box{100, 50, 101, 51}).pixel(100, 50)[0];
+    const double a2 = cached.render(card, at2, Box{100, 50, 101, 51}).pixel(100, 50)[0];
+    CHECK(std::fabs(a1 - expected(100, 50)) < 0.05 && std::fabs(a2 - (a1 + 20)) < 0.05);  // 0.4 = a fifth of the card
+    camera.setCurve("translate_x", Curve());
+
+    // At half size, the same picture at half the size.
+    RenderContext half = ctx;
+    half.scale = 0.5;
+    const Box small = Engine().info(card, half).dataWindow;
+    CHECK(std::abs(small.x0 - dw.x0 / 2) <= 2 && std::abs(small.x1 - dw.x1 / 2) <= 2);
+
+    // Turned away: the card is behind the camera, and there's nothing.
+    camera.setParam("rotate_z", 180.0);
+    CHECK(Engine().info(card, ctx).dataWindow.empty());
+    camera.setParam("rotate_z", 0.0);
+
+    // Errors.
+    Node& flat = add(g, "Constant", "Flat");
+    g.connect(flat, card, 1);
+    CHECK_THROWS(Engine().info(card, ctx), "Card1: the camera input must be a Camera node, not a Constant");
+    g.disconnect(card, 1);
+    CHECK_THROWS(Engine().info(card, ctx), "Card1: input 1 is not connected");
+    g.connect(camera, card, 1);
+    camera.setParam("focal_length", 0.0);
+    CHECK_THROWS(Engine().info(card, ctx), "Camera1: focal_length must be more than 0");
+    camera.setParam("focal_length", 50.0);
+    // inputParams() is only for renders.
+    CHECK_THROWS(card.inputParams(1), "only available while the engine renders");
+}
+
+static void testCameraFile() {
+    const CameraFile file = parseCameraFile(R"({"puke_camera": 1, "name": "Cam", "resolution": [1920, 1080],
+        "frames": [{"frame": 1, "translate": [1, 2, 3], "rotate": [90, 0, 10], "focal_length": 35, "sensor_width": 36},
+                   {"frame": 2, "translate": [1.5, 2, 3], "rotate": [90, 0, 12], "focal_length": 35, "sensor_width": 36}]})");
+    CHECK(file.name == "Cam" && file.width == 1920 && file.height == 1080);
+    CHECK(file.firstFrame == 1 && file.lastFrame == 2);
+    // What holds still is a value; what moves, keys.
+    CHECK(std::get<double>(file.values.at("translate_y")) == 2 && std::get<double>(file.values.at("focal_length")) == 35);
+    CHECK(file.curves.count("translate_x") && file.curves.count("rotate_z") && !file.curves.count("translate_y"));
+    CHECK(file.curves.at("translate_x").keys().size() == 2 &&
+          std::get<double>(file.curves.at("translate_x").keys()[1].value) == 1.5);
+
+    CHECK_THROWS(parseCameraFile("not json"), "camera file: not JSON");
+    CHECK_THROWS(parseCameraFile(R"({"frames": []})"), "camera file: not a puke camera");
+    CHECK_THROWS(parseCameraFile(R"({"puke_camera": 2})"), "made by a newer puke script");
+    CHECK_THROWS(parseCameraFile(R"({"puke_camera": 1, "frames": []})"), "camera file: no frames");
+    CHECK_THROWS(parseCameraFile(R"({"puke_camera": 1, "frames": [{"frame": 1, "translate": [1, 2],
+        "rotate": [0, 0, 0], "focal_length": 35, "sensor_width": 36}]})"), "translate must be [x, y, z]");
+    const std::string one = R"({"frame": 1, "translate": [0, 0, 0], "rotate": [0, 0, 0], "focal_length": 35, "sensor_width": 36})";
+    CHECK_THROWS(parseCameraFile(R"({"puke_camera": 1, "frames": [)" + one + "," + one + "]}"), "frame 1 is there twice");
+    CHECK_THROWS(readCameraFile("/nonexistent/cam.json"), "can't open the camera file");
+}
+
 static void testCornerPin() {
     Graph g;
     // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
@@ -1668,6 +1787,8 @@ int main() {
         testCornerPin();
         testSTMap();
         testLensDistortion();
+        testCameraAndCard();
+        testCameraFile();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

@@ -45,6 +45,7 @@
 #include "puke/nodes/PlanarTrackerNode.h"
 #include "puke/nodes/TrackerNode.h"
 #include "puke/nodes/WriteNode.h"
+#include "puke/project/CameraFile.h"
 #include "puke/project/Project.h"
 
 namespace py = pybind11;
@@ -768,6 +769,21 @@ Color space names may also be OCIO roles ("scene_linear", "matte_paint").)")
             "type"_a, "name"_a = py::none(),
             R"(Adds a node of `type` (see puke.node_types()). Without a name it gets the
 first free one of "Type1", "Type2", ... Keyword arguments set parameters.)")
+        .def(
+            "import_camera",
+            [](const std::shared_ptr<Graph>& g, const std::filesystem::path& path, std::optional<std::string> name) {
+                const auto file = puke::readCameraFile(path.is_absolute() || g->settings().folder.empty()
+                                                           ? path
+                                                           : g->settings().folder / path);
+                auto node = puke::createNode("Camera", name ? *name : freeName(*g, "Camera"));
+                for (const auto& [k, v] : file.values) node->setParam(k, v);
+                for (const auto& [k, c] : file.curves) node->setCurve(k, c);
+                return refTo(g, g->add(std::move(node)));
+            },
+            "path"_a, "name"_a = py::none(),
+            R"(Adds a Camera node from a camera exported from Blender with puke's script
+(tools/blender/puke_export_camera.py): its position, rotation and lens, keyed
+on every frame that moves. A relative path is taken from the project's folder.)")
         .def("find", [](const std::shared_ptr<Graph>& g, const std::string& name) { return optionalRef(g, g->find(name)); },
              "name"_a, "The node called `name`, or None.")
         .def("__getitem__",

@@ -21,7 +21,11 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
 - **Nodes**: Read, Write, Constant, Grade, Merge, Transform, CornerPin, STMap, LensDistortion, Crop,
   Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Keyer,
   Despill, AddGrain, Denoise, TimeOffset, FrameHold, FrameBlend, TimeBlur, Retime, Tracker,
-  PlanarTracker, Backdrop.
+  PlanarTracker, Camera, Card, Backdrop.
+- **3D from Blender**: track and solve the camera in Blender, export it
+  with puke's script, and import it as a Camera keyed on every frame.
+  Cards put images on flat planes in 3D, seen through it (signs, set
+  extensions, skies).
 - **OpenFX plugins**: filters, generators and transitions, with plugin
   overlays drawn in the viewer (with OpenGL, or the OFX 1.5 Draw suite)
   and plugins' own parameter controls in the properties panel. Plugins
@@ -148,6 +152,19 @@ Read with Tab and pick a file with the **…** button next to its file,
 which finds the sequence in the same way. Typing a path with a frame token
 (`####`, `%04d` or `@@@`) fills in the range from the files on disk.
 
+Cameras come from Blender. Solve the shot's camera there (or animate
+one), then export it with
+[`tools/blender/puke_export_camera.py`](tools/blender/puke_export_camera.py):
+open it in Blender's Text Editor and press Run Script (or install it as an
+add-on), and use **File > Export > puke Camera (.json)**. In puke,
+**File > Import Camera...** makes a Camera node keyed on every frame. Plug
+it into a Card's camera input, the image into the Card's other input, and
+merge the Card over the plate. Positions and rotations are Blender's (Z
+up, degrees), so a plane placed in Blender gives the Card its values: its
+Location, its Rotation, and twice its X scale as the width. Set the
+project's format to the shot's resolution, since the camera sees the
+project's frame.
+
 ### The command line
 
 ```sh
@@ -239,6 +256,7 @@ puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
 | `include/puke/`, `src/` | the library: core types, graph, engine, nodes, color, OFX host, projects |
 | `gui/` | the Qt GUI (`AssistantServer` is what the MCP server talks to) |
 | `tools/puke_render.cpp` | the command-line renderer |
+| `tools/blender/` | the Blender script that exports cameras for puke |
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server for AI assistants |
 | `recipes/` | the recipe book and its example comps (`python/puke_recipes.py` reads it) |
