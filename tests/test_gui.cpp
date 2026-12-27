@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 
 #include "Document.h"
@@ -1322,6 +1323,25 @@ int main(int argc, char** argv) {
 
             doc.removeNodes({&planar, &move, &still, &grain, &bg});
             doc.setSettings(settingsBefore);
+        }
+
+        // --- Importing a camera from Blender: one undo step, keyed where it moves.
+        {
+            QUndoStack& undo = doc.undoStack();
+            const fs::path file = dir / "cam.json";
+            std::ofstream(file) << R"({"puke_camera": 1, "frames": [
+                {"frame": 1, "translate": [0, -5, 0], "rotate": [90, 0, 0], "focal_length": 35, "sensor_width": 36},
+                {"frame": 2, "translate": [1, -5, 0], "rotate": [90, 0, 0], "focal_length": 35, "sensor_width": 36}]})";
+            const int steps = undo.index();
+            puke::Node& cam = doc.importCamera(file.string(), {1800, 0});
+            CHECK(cam.typeName() == std::string("Camera") && cam.animated("translate_x") && !cam.animated("rotate_x"));
+            CHECK(cam.param<double>("translate_y", 0) == -5 && cam.param<double>("focal_length", 0) == 35);
+            CHECK(undo.index() == steps + 1 && undo.text(undo.index() - 1) == "Import camera cam.json");
+            undo.undo();
+            CHECK(!doc.graph().find("Camera1"));
+            std::ofstream(file) << "{}";
+            CHECK_THROWS(doc.importCamera(file.string(), {0, 0}), "not a puke camera");
+            CHECK(undo.index() == steps);  // nothing changed
         }
 
         // --- Dragging a CornerPin's corners in the viewer.

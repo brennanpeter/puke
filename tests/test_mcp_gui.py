@@ -168,6 +168,17 @@ async def main():
             for n in ("Surface", "Drift", "Still", "Grain"):
                 text(await call("delete_node", node=n))
 
+            (root / "cam.json").write_text(json.dumps({"puke_camera": 1, "name": "Cam", "resolution": [1920, 1080],
+                "frames": [{"frame": f, "translate": [0.1 * (f - 1), -5, 0], "rotate": [90, 0, 0], "focal_length": 50,
+                            "sensor_width": 36} for f in (1, 1 + 1)]}))
+            # A camera from Blender, imported in puke_gui as one undo step.
+            r = data(await call("import_camera", path="cam.json"))
+            check(r["camera"]["type"] == "Camera" and set(r["camera"].get("animated", {})) == {"translate_x"},
+                  f"camera imported in puke_gui: {r}")
+            msg = text(await call("undo"))
+            check("Assistant: import a camera" in msg and r["camera"]["name"] not in
+                  [n["name"] for n in data(await call("get_graph"))["nodes"]], f"one undo step: {msg}")
+
             # Saving; unsaved work isn't discarded unasked.
             msg = text(await call("save_project", path="live.puke"))
             check((root / "live.puke").is_file() and "live.puke" in msg, f"saved: {msg}")

@@ -263,6 +263,16 @@ std::string AssistantServer::handle(const std::string& line) {
             Step step(doc_, QString("animate %1").arg(QString::fromStdString(what)));
             for (auto& [key, c] : curves) doc_.editCurve(n, key, std::move(c), QString("Animate %1").arg(QString::fromStdString(key)));
             step.done();
+        } else if (method == "import_camera") {
+            double right = -150;
+            for (const auto& n : doc_.graph().nodes())
+                if (n->position()) right = std::max(right, (*n->position())[0]);
+            Step step(doc_, "import a camera");
+            puke::Node& cam = doc_.importCamera(str(params, "path"), QPointF(right + 150, 0));
+            if (auto name = opt<std::string>(params, "name")) doc_.renameNode(cam, *name);
+            step.done();
+            result = {{"name", cam.name()}};
+            emit nodeTouched(&cam);
         } else if (method == "make_corner_pin") {
             puke::Node& t = node(doc_, str(params, "tracker"));
             const auto* tracker = dynamic_cast<const puke::TrackingNode*>(&t);

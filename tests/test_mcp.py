@@ -279,6 +279,23 @@ async def main():
         for n in ("Surface", "Drift", "Still", "Grain"):
             text(await call("delete_node", node=n))
 
+        (root / "cam.json").write_text(json.dumps({"puke_camera": 1, "name": "Cam", "resolution": [1080, 1080],
+            "frames": [{"frame": f, "translate": [0.1 * (f - 1001), -5, 0], "rotate": [90, 0, 0], "focal_length": 50,
+                        "sensor_width": 36} for f in (1001, 1001 + 1)]}))
+        # A camera from Blender, and a card seen through it.
+        r = data(await call("import_camera", path="cam.json", name="Shot"))
+        check(r["camera"]["type"] == "Camera" and r["frames"] == [1001, 1002]
+              and set(r["camera"].get("animated", {})) == {"translate_x"} and "warning" in r
+              and "64x36" in r["warning"], f"camera imported: {r}")
+        data(await call("create_node", type="Card", name="Sign", inputs=["BG", "Shot"], params={"rotate_x": 90}))
+        info = data(await call("image_info", node="Sign", frame=1001))
+        check(0 < info["data_window"][0] < 32 < info["data_window"][2] < 64, f"the card, in the middle: {info}")
+        r = await call("import_camera", path=str(outside / "cam.json"))
+        check(field(r, "is_error") and "outside" in text(r), "a camera file outside the roots is refused")
+        text(await call("undo"))
+        text(await call("undo"))
+        check("Shot" not in [n["name"] for n in data(await call("get_graph"))["nodes"]], "importing is one undo step")
+
         # Saving, loading, rendering.
         r = await call("save_project")
         check(field(r, "is_error") and "path" in text(r), "saving needs a path first")
