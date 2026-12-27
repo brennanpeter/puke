@@ -21,7 +21,7 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
 - **Nodes**: Read, Write, Constant, Grade, Merge, Transform, CornerPin, STMap, LensDistortion, Crop,
   Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Keyer,
   Despill, AddGrain, Denoise, TimeOffset, FrameHold, FrameBlend, TimeBlur, Retime, Tracker,
-  PlanarTracker, MotionVectors (optical flow), Camera, Card, Backdrop.
+  PlanarTracker, MotionVectors (optical flow), VectorWarp, Camera, Card, Backdrop.
 - **3D from Blender**: track and solve the camera in Blender, export it
   with puke's script, and import it as a Camera keyed on every frame.
   Cards put images on flat planes in 3D, seen through it (signs, set

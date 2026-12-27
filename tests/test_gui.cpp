@@ -199,6 +199,10 @@ int main(int argc, char** argv) {
             CHECK(hold.hasParam("frame") && hold.numberParam("frame", 0) == 7);
             doc.undoStack().undo();
             CHECK(!doc.graph().find("FrameHold1"));
+            // So does a VectorWarp's reference frame: paint is made on the frame you're on.
+            puke::Node& warp = doc.createNode("VectorWarp", {200, 180}, &grade);
+            CHECK(warp.numberParam("reference_frame", 0) == 7);
+            doc.undoStack().undo();
             doc.setFrame(was);
         }
 

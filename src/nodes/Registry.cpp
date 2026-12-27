@@ -27,6 +27,7 @@
 #include "puke/nodes/MotionVectorsNode.h"
 #include "puke/nodes/ReadNode.h"
 #include "puke/nodes/TransformNode.h"
+#include "puke/nodes/VectorWarpNode.h"
 #include "puke/nodes/WriteNode.h"
 #include "puke/ofx/OfxHost.h"
 
@@ -73,6 +74,7 @@ const std::map<std::string, Factory>& registry() {
         {"TimeOffset", make<TimeOffsetNode>()},
         {"Tracker", make<TrackerNode>()},
         {"Transform", make<TransformNode>()},
+        {"VectorWarp", make<VectorWarpNode>()},
         {"Unpremult", make<UnpremultNode>()},
         {"Write", make<WriteNode>()},
     };
