@@ -56,6 +56,11 @@ public:
 //   temporal  each pixel becomes the median of itself over `frames` frames
 //             either side: for locked-off shots, where only grain changes
 //             from frame to frame; anything moving smears or ghosts
+//   motion    the same, but each frame either side is first lined up with
+//             this one by following motion vectors (a MotionVectors of the
+//             input in input 2), so moving shots work too. Where a frame
+//             can't be lined up (something comes out from behind another,
+//             or leaves the frame), the median leans on the others
 //
 // Parameters:
 //   method    ("spatial")         "spatial" or "temporal"
@@ -76,14 +81,16 @@ public:
 
     std::string description() const override {
         return "Takes grain out: spatially (edge-aware, set by the grain's strength) or temporally (a median over "
-               "frames, for locked-off shots).";
+               "frames: as they are for locked-off shots, or lined up by motion vectors for moving ones).";
     }
     using Node::Node;
 
     const char* typeName() const override { return "Denoise"; }
     bool dependsOnFrame() const override { return false; }
     std::vector<ParamSpec> paramSpecs() const override;
-    int maxInputs() const override { return 1; }
+    int maxInputs() const override { return 2; }
+    bool inputOptional(int index) const override { return index == 1; }
+    std::string inputLabel(int index) const override { return index == 1 ? "vectors" : ""; }
 
     std::vector<double> inputFrames(const RenderContext& ctx, int index) const override;
     Box inputRegion(const RenderContext& ctx, int index, const Box& outputRegion) const override;

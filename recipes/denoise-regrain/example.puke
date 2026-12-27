@@ -196,6 +196,47 @@
         150.0,
         840.0
       ]
+    },
+    {
+      "name": "Vectors",
+      "type": "MotionVectors",
+      "inputs": [
+        "Plate"
+      ],
+      "params": {},
+      "position": [
+        450.0,
+        0.0
+      ]
+    },
+    {
+      "name": "Temporal",
+      "type": "Denoise",
+      "inputs": [
+        "Plate"
+      ],
+      "params": {
+        "method": "temporal"
+      },
+      "position": [
+        300.0,
+        120.0
+      ]
+    },
+    {
+      "name": "MotionDenoise",
+      "type": "Denoise",
+      "inputs": [
+        "Plate",
+        "Vectors"
+      ],
+      "params": {
+        "method": "motion"
+      },
+      "position": [
+        450.0,
+        120.0
+      ]
     }
   ]
 }

@@ -69,6 +69,35 @@
         250.0,
         120.0
       ]
+    },
+    {
+      "name": "Vectors",
+      "type": "MotionVectors",
+      "inputs": [
+        "Plate"
+      ],
+      "params": {},
+      "position": [
+        500.0,
+        60.0
+      ]
+    },
+    {
+      "name": "SmoothHalf",
+      "type": "Retime",
+      "inputs": [
+        "Plate",
+        "Vectors"
+      ],
+      "params": {
+        "filter": "motion",
+        "mode": "speed",
+        "speed": 0.5
+      },
+      "position": [
+        500.0,
+        120.0
+      ]
     }
   ]
 }

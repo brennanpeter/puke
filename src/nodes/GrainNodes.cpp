@@ -1,11 +1,13 @@
 #include "puke/nodes/GrainNodes.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
 
 #include "Specs.h"
+#include "Vectors.h"
 
 namespace puke {
 
@@ -172,11 +174,23 @@ int denoiseRadius(const Node& node, double scale) {
     return size > 0 ? std::max(1, int(std::lround(size * scale))) : 0;
 }
 
-bool temporal(const Node& node) {
-    const std::string method = node.param<std::string>("method", "spatial");
-    if (method != "spatial" && method != "temporal")
-        throw Error(node.name() + ": method must be spatial or temporal, not '" + method + "'");
-    return method == "temporal";
+enum class Method { Spatial, Temporal, Motion };
+
+Method method(const Node& node) {
+    const std::string m = node.param<std::string>("method", "spatial");
+    if (m == "spatial") return Method::Spatial;
+    if (m == "temporal") return Method::Temporal;
+    if (m == "motion") return Method::Motion;
+    throw Error(node.name() + ": method must be spatial, temporal or motion, not '" + m + "'");
+}
+
+// Over frames (temporal or motion), rather than within one.
+bool temporal(const Node& node) { return method(node) != Method::Spatial; }
+
+long long frameCount(const Node& node) {
+    const long long n = std::llround(node.numberParam("frames", 2));
+    if (n < 1 || n > 50) throw Error(node.name() + ": frames must be between 1 and 50");
+    return n;
 }
 
 // The input's image at `frame`: the one passed in for the current frame, else inputAt()'s.
@@ -192,32 +206,54 @@ const Image& frameImage(const Node& node, const RenderContext& ctx, std::span<co
 std::vector<ParamSpec> DenoiseNode::paramSpecs() const {
     using namespace specs;
     return {
-        choice("method", {"spatial", "temporal"}, "spatial",
-               "spatial: edge-aware smoothing within each frame; temporal: a median over frames (locked-off shots)"),
+        choice("method", {"spatial", "temporal", "motion"}, "spatial",
+               "spatial: edge-aware smoothing within each frame; temporal: a median over frames (locked-off shots); "
+               "motion: a median over frames lined up by motion vectors (moving shots; a MotionVectors in input 2)"),
         make("noise", Kind::Color, kNoise,
              "Spatial: the grain's strength at mid-gray, per channel (measure_grain's AddGrain intensity)", 0, 0.05),
         make("response", Kind::Double, 0.5, "Spatial: how the grain scales with brightness (as AddGrain's)", 0, 1.5),
         make("size", Kind::Double, 3.0, "Spatial: how far to look, in pixels", 0, 6),
-        make("frames", Kind::Int, 2, "Temporal: frames either side to take the median over", 1, 5),
+        make("frames", Kind::Int, 2, "Temporal and motion: frames either side to take the median over", 1, 5),
         make("mix", Kind::Double, 1.0, "Blend between input (0) and result (1)"),
     };
 }
 
-std::vector<double> DenoiseNode::inputFrames(const RenderContext& ctx, int) const {
-    if (!temporal(*this)) return {ctx.frame};
-    const long long n = std::llround(numberParam("frames", 2));
-    if (n < 1 || n > 50) throw Error(name() + ": frames must be between 1 and 50");
+std::vector<double> DenoiseNode::inputFrames(const RenderContext& ctx, int index) const {
+    const Method m = method(*this);
+    if (index == 1) {
+        // The vectors that line the frames up: from this frame out to one
+        // short of the farthest, each way.
+        if (m != Method::Motion) return {};
+        const long long n = frameCount(*this);
+        std::vector<double> out;
+        for (long long k = -(n - 1); k <= n - 1; ++k) out.push_back(ctx.frame + double(k));
+        return out;
+    }
+    if (m == Method::Spatial) return {ctx.frame};
+    const long long n = frameCount(*this);
     std::vector<double> out;
     for (long long k = -n; k <= n; ++k) out.push_back(ctx.frame + double(k));
     return out;
 }
 
-Box DenoiseNode::inputRegion(const RenderContext& ctx, int, const Box& outputRegion) const {
-    return temporal(*this) ? outputRegion : outputRegion.padded(denoiseRadius(*this, ctx.scale));
+Box DenoiseNode::inputRegion(const RenderContext& ctx, int index, const Box& outputRegion) const {
+    const Method m = method(*this);
+    if (m == Method::Motion) return outputRegion.unite(inputInfo(index).displayWindow);  // things move in from anywhere
+    return m == Method::Temporal ? outputRegion : outputRegion.padded(denoiseRadius(*this, ctx.scale));
 }
 
-ImageInfo DenoiseNode::computeInfo(const RenderContext&, std::span<const ImageInfo* const> inputs) const {
-    temporal(*this);  // checks the method
+ImageInfo DenoiseNode::computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const {
+    if (method(*this) == Method::Motion) {
+        if (inputs.size() < 2 || !inputs[1])
+            throw Error(name() + ": method motion needs motion vectors: connect a MotionVectors (on the same input) "
+                                 "to input 2");
+        for (double f : inputFrames(ctx, 1)) {
+            const ImageInfo* vec = f == ctx.frame ? inputs[1] : inputInfoAt(1, f);
+            if (!vec) continue;
+            if (f >= ctx.frame) vectors::require(*this, *vec, true);
+            if (f <= ctx.frame) vectors::require(*this, *vec, false);
+        }
+    }
     return *inputs[0];
 }
 
@@ -230,6 +266,68 @@ Image DenoiseNode::compute(const RenderContext& ctx, const Box& region, std::spa
             for (int c = 0; c < out.numChannels(); ++c) out.pixel(x, y)[c] = src.at(x, y, c);
     int rgb[3];
     for (int k = 0; k < 3; ++k) rgb[k] = out.channelIndex(kRgb[k]);
+
+    if (method(*this) == Method::Motion) {
+        // Each frame either side, lined up with this one: a pixel's place
+        // there found by following the vectors out from here, frame by frame.
+        const long long n = frameCount(*this);
+        const Box frame = inputInfo(0).displayWindow;
+        auto vecAt = [&](double f) {
+            const Image* v = f == ctx.frame ? inputs[1] : inputAt(1, f);
+            if (!v) throw Error(name() + ": no motion vectors for frame " + std::to_string(f));
+            return v;
+        };
+        struct Side {
+            std::vector<vectors::Field> steps;          // the k-th takes a pixel from k frames away to k + 1
+            std::vector<const Image*> images;           // the frames 1, 2, ... n away
+            std::vector<std::array<int, 3>> channels;   // R, G and B in each (-1 if missing)
+        };
+        Side sides[2];
+        for (int s = 0; s < 2; ++s) {
+            const double dir = s == 0 ? 1 : -1;
+            for (long long k = 0; k < n; ++k) {
+                sides[s].steps.emplace_back(*vecAt(ctx.frame + dir * double(k)), s == 0);
+                const Image& img = frameImage(*this, ctx, inputs, ctx.frame + dir * double(k + 1));
+                sides[s].images.push_back(&img);
+                sides[s].channels.push_back(
+                    {img.channelIndex(kRgb[0]), img.channelIndex(kRgb[1]), img.channelIndex(kRgb[2])});
+            }
+        }
+        std::vector<float> values[3];
+        for (auto& v : values) v.reserve(std::size_t(2 * n + 1));
+        for (int y = region.y0; y < region.y1; ++y) {
+            if (ctx.cancelled()) throw Cancelled();
+            for (int x = region.x0; x < region.x1; ++x) {
+                float* px = out.pixel(x, y);
+                for (int c = 0; c < 3; ++c) {
+                    values[c].clear();
+                    if (rgb[c] >= 0) values[c].push_back(px[rgb[c]]);
+                }
+                for (const Side& side : sides) {
+                    double sx = x + 0.5, sy = y + 0.5;
+                    for (std::size_t k = 0; k < side.steps.size(); ++k) {
+                        const vectors::Field& field = side.steps[k];
+                        if (!field.usable()) break;
+                        field.step(sx, sy);
+                        if (!(sx >= frame.x0 && sx <= frame.x1 && sy >= frame.y0 && sy <= frame.y1)) break;  // gone
+                        const Image& img = *side.images[k];
+                        for (int c = 0; c < 3; ++c)
+                            if (rgb[c] >= 0 && side.channels[k][c] >= 0)
+                                values[c].push_back(float(vectors::sampleEdge(img, sx, sy, side.channels[k][c])));
+                    }
+                }
+                for (int c = 0; c < 3; ++c) {
+                    if (rgb[c] < 0 || values[c].empty()) continue;
+                    auto& v = values[c];
+                    auto mid = v.begin() + v.size() / 2;
+                    std::nth_element(v.begin(), mid, v.end());
+                    float& p = px[rgb[c]];
+                    p += (*mid - p) * mix;
+                }
+            }
+        }
+        return out;
+    }
 
     if (temporal(*this)) {
         const std::vector<double> frames = inputFrames(ctx, 0);

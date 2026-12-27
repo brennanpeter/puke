@@ -140,8 +140,9 @@ Key decisions:
   are rendered once (a plate's samples that fall on one file).
 - [x] **Retime**: a speed from the project's first frame (animated speeds
   add up as they change, negative plays backwards) or a keyed frame to
-  show; between the input's frames, the nearest one or the two either
-  side blended by how close each is.
+  show; between the input's frames, the nearest one, the two either
+  side blended by how close each is, or blended following their motion
+  (with motion vectors).
 - [x] **OFX 1.5 Draw suite**: overlays a plugin gives as OverlayInteractV2
   draw with the Draw suite (lines, shapes, text) onto a QPainter, so they
   show without OpenGL; puke prefers them to a plugin's OpenGL overlay.
@@ -259,7 +260,8 @@ In planned order. Items further down are less settled.
   a color), so artists can match grain without Python or the assistant.
 - Done: **Denoise**, spatial (edge-aware: neighbours weighted by how
   they differ compared with the grain, set from `measure_grain`) or
-  temporal (a median over frames, for locked-off shots), and
+  temporal (a median over frames, for locked-off shots, or over frames
+  lined up by motion vectors, for moving ones), and
   **regrain** as a recipe with Merge nodes (plate minus denoised, added
   over the comp).
 
@@ -330,8 +332,16 @@ In planned order. Items further down are less settled.
   now takes any channel by name, to view vectors. On the recipe's shot
   the paint stays within 0.5 pixels of a Tracker for 12 frames each way,
   2 at 23.
-- Next, in order: Retime and Denoise using the vectors; vector motion
-  blur.
+- Done: **Retime and Denoise following motion** (step 3): Retime's
+  `filter` motion moves the two frames either side part of the way
+  along the vectors before blending (in the Retime recipe, half speed
+  keeps its highlights at 0.887 where a blend drops them to 0.54), and
+  Denoise's `method` motion lines the frames up along the vectors before
+  the median (the Denoise recipe's moving hair stays sharp where
+  temporal smears it). puke_render and the render dialog now keep a 2 GB
+  tile cache, so neighbouring frames share their vectors: the "Paint
+  that follows skin" movie renders in 65 s instead of 3.5 minutes.
+- Next: vector motion blur (step 4).
 - Later: MotionVectors working out only the direction asked for
   (VectorWarp uses one, and pays for both); holding paint out where
   something passes in front (occlusion).
@@ -378,6 +388,11 @@ Smaller items already marked in the code:
   even when only part of the frame is asked for, so the viewer showing a
   different part of the same frame works it out again (0.3 s an HD frame
   at medium). Vectors are 0 outside the display window (no overscan).
+- **Following motion**: Retime's `filter` motion and Denoise's `method`
+  motion read the whole frame of their input and vectors for any
+  region, since things can move in from anywhere in it. Neither knows
+  about occlusion (things coming out from behind others), so a retime
+  can tear at the edges of moving things.
 
 - **Read**: reads whole rows however narrow the region asked for. Each
   render thread opens a frame's file once (open files are kept and reused
