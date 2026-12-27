@@ -24,6 +24,7 @@
 #include "puke/nodes/BlurNode.h"
 #include "puke/nodes/GradeNode.h"
 #include "puke/nodes/MergeNode.h"
+#include "puke/nodes/MotionVectorsNode.h"
 #include "puke/nodes/ReadNode.h"
 #include "puke/nodes/TransformNode.h"
 #include "puke/nodes/WriteNode.h"
@@ -61,6 +62,7 @@ const std::map<std::string, Factory>& registry() {
         {"Keyer", make<KeyerNode>()},
         {"LensDistortion", make<LensDistortionNode>()},
         {"Merge", make<MergeNode>()},
+        {"MotionVectors", make<MotionVectorsNode>()},
         {"PlanarTracker", make<PlanarTrackerNode>()},
         {"Premult", make<PremultNode>()},
         {"Read", make<ReadNode>()},

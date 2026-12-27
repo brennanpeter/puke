@@ -1692,6 +1692,74 @@ static void testCameraFile() {
     CHECK_THROWS(readCameraFile("/nonexistent/cam.json"), "can't open the camera file");
 }
 
+// A Panel that stops after frame `last` (its data window is empty after).
+class PanelUntil : public Panel {
+public:
+    PanelUntil(std::string name, double last) : Panel(std::move(name), false), last_(last) {}
+    ImageInfo computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> in) const override {
+        ImageInfo info = Panel::computeInfo(ctx, in);
+        if (ctx.frame > last_) info.dataWindow = {};
+        return info;
+    }
+
+private:
+    double last_;
+};
+
+static void testMotionVectors() {
+    // The Panel: a textured square in perspective whose every pixel's motion
+    // is known (Panel::view), over a background sliding 3 pixels left a frame.
+    Graph g;
+    auto& panel = g.create<Panel>("Panel", false);
+    Node& mv = add(g, "MotionVectors", "MotionVectors1");  // medium quality
+    g.connect(panel, mv, 0);
+    RenderContext ctx;
+    ctx.frame = 3;
+    const Image img = renderChecked(mv, ctx);
+    CHECK((img.channels() == ChannelList{"R", "G", "B", "A", "forward.u", "forward.v", "backward.u", "backward.v"}));
+    // The mean of channel c over the 5 x 5 pixels round (x, y).
+    auto mean = [](const Image& im, int x, int y, int c) {
+        double sum = 0;
+        for (int j = -2; j <= 2; ++j)
+            for (int i = -2; i <= 2; ++i) sum += im.pixel(x + i, y + j)[c];
+        return sum / 25;
+    };
+    // The background: 3 left to the next frame, 3 right from the last.
+    CHECK(std::fabs(mean(img, 15, 108, 4) + 3) < 0.25 && std::fabs(mean(img, 15, 108, 5)) < 0.25);
+    CHECK(std::fabs(mean(img, 15, 108, 6) - 3) < 0.25 && std::fabs(mean(img, 15, 108, 7)) < 0.25);
+    // On the panel: where its own motion takes the pixel (within 0.3 pixels;
+    // medium is within 0.2 here, fast only within 0.8, fine 0.05).
+    bool follows = true;
+    for (auto [x, y] : {std::pair{80, 60}, std::pair{60, 45}, std::pair{105, 75}}) {
+        const auto at = [&](double frame) {
+            const auto onSquare = *Panel::view(3).inverse().apply(x + 0.5, y + 0.5);
+            return *Panel::view(frame).apply(onSquare[0], onSquare[1]);
+        };
+        const auto next = at(4), prev = at(2);
+        follows = follows && std::fabs(mean(img, x, y, 4) - (next[0] - x - 0.5)) < 0.3 &&
+                  std::fabs(mean(img, x, y, 5) - (next[1] - y - 0.5)) < 0.3 &&
+                  std::fabs(mean(img, x, y, 6) - (prev[0] - x - 0.5)) < 0.3 &&
+                  std::fabs(mean(img, x, y, 7) - (prev[1] - y - 0.5)) < 0.3;
+    }
+    CHECK(follows);
+    CHECK(img.pixel(15, 108)[0] == Engine().render(panel, ctx, Box{15, 108, 16, 109}).pixel(15, 108)[0]);  // as it was
+
+    // Vectors made again replace the old ones rather than adding more.
+    Node& again = add(g, "MotionVectors", "MotionVectors2");
+    g.connect(mv, again, 0);
+    CHECK(Engine().info(again, ctx).channels.size() == 8);
+
+    // No next frame: the forward vectors are 0, the backward ones still there.
+    auto& ending = g.create<PanelUntil>("Ending", 3.0);
+    Node& mv3 = add(g, "MotionVectors", "MotionVectors3");
+    g.connect(ending, mv3, 0);
+    const Image last = Engine().render(mv3, ctx, Box{10, 100, 20, 115});
+    CHECK(last.pixel(15, 108)[4] == 0.0f && last.pixel(15, 108)[5] == 0.0f && std::fabs(mean(last, 15, 108, 6) - 3) < 0.25);
+
+    mv.setParam("quality", std::string("best"));
+    CHECK_THROWS(Engine().info(mv, ctx), "MotionVectors1: quality must be fast, medium or fine, not 'best'");
+}
+
 static void testCornerPin() {
     Graph g;
     // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
@@ -1789,6 +1857,7 @@ int main() {
         testLensDistortion();
         testCameraAndCard();
         testCameraFile();
+        testMotionVectors();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

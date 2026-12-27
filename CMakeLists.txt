@@ -19,6 +19,27 @@ if(NOT OpenColorIO_FOUND)
     add_library(OpenColorIO::OpenColorIO ALIAS PkgConfig::OCIO)
 endif()
 
+# OpenCV, for optical flow (MotionVectors): core, imgproc and video only.
+# Ubuntu's split packages (libopencv-video-dev) have no CMake package, so
+# look for the headers and libraries directly when there isn't one.
+find_package(OpenCV 4 QUIET COMPONENTS core imgproc video)
+add_library(puke_opencv INTERFACE)
+if(OpenCV_FOUND)
+    target_link_libraries(puke_opencv INTERFACE opencv_core opencv_imgproc opencv_video)
+    target_include_directories(puke_opencv INTERFACE ${OpenCV_INCLUDE_DIRS})
+else()
+    find_path(PUKE_OPENCV_INCLUDE opencv2/video/tracking.hpp PATH_SUFFIXES opencv4)
+    find_library(PUKE_OPENCV_CORE opencv_core)
+    find_library(PUKE_OPENCV_IMGPROC opencv_imgproc)
+    find_library(PUKE_OPENCV_VIDEO opencv_video)
+    if(NOT PUKE_OPENCV_INCLUDE OR NOT PUKE_OPENCV_CORE OR NOT PUKE_OPENCV_IMGPROC OR NOT PUKE_OPENCV_VIDEO)
+        message(FATAL_ERROR "OpenCV 4 (core, imgproc, video) not found: on Ubuntu, "
+                            "sudo apt install libopencv-video-dev")
+    endif()
+    target_include_directories(puke_opencv INTERFACE ${PUKE_OPENCV_INCLUDE})
+    target_link_libraries(puke_opencv INTERFACE ${PUKE_OPENCV_VIDEO} ${PUKE_OPENCV_IMGPROC} ${PUKE_OPENCV_CORE})
+endif()
+
 add_library(puke_core
     src/core/Downscale.cpp
     src/core/FramePattern.cpp
@@ -38,6 +59,7 @@ add_library(puke_core
     src/nodes/STMapNode.cpp
     src/nodes/LensDistortionNode.cpp
     src/nodes/CameraNodes.cpp
+    src/nodes/MotionVectorsNode.cpp
     src/nodes/TimeNodes.cpp
     src/nodes/TrackerNode.cpp
     src/nodes/PlanarTrackerNode.cpp
@@ -72,7 +94,7 @@ target_link_libraries(puke_core PUBLIC OpenImageIO::OpenImageIO Threads::Threads
 target_include_directories(puke_core PRIVATE third_party/openfx/include)
 target_link_libraries(puke_core PRIVATE ${CMAKE_DL_LIBS})
 # JSON is an implementation detail of project files; it stays out of public headers.
-target_link_libraries(puke_core PRIVATE nlohmann_json::nlohmann_json OpenColorIO::OpenColorIO)
+target_link_libraries(puke_core PRIVATE nlohmann_json::nlohmann_json OpenColorIO::OpenColorIO puke_opencv)
 if(MSVC)
     target_compile_options(puke_core PRIVATE /W4)
 else()
