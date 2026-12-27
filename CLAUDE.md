@@ -59,6 +59,8 @@ Keep the code building on all of these:
   deprecated in newer Qt (it warns there). Include every Qt header you
   use: 6.2 pulls in fewer through other headers (`QAction` bit us).
 - **OpenImageIO 2.2** and **OpenColorIO 2.1**.
+- **OpenCV 4.5** (core, imgproc, video), from `libopencv-video-dev`,
+  which has no CMake package: CMakeLists.txt finds the files itself.
 - **MCP Python SDK 1.x and 2.x** (`puke_mcp.py` imports either).
 - OCIO built from source uses SSE math, which is off by about 3e-5, so
   color tests compare to 1e-4.

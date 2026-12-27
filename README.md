@@ -21,7 +21,7 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
 - **Nodes**: Read, Write, Constant, Grade, Merge, Transform, CornerPin, STMap, LensDistortion, Crop,
   Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Keyer,
   Despill, AddGrain, Denoise, TimeOffset, FrameHold, FrameBlend, TimeBlur, Retime, Tracker,
-  PlanarTracker, Camera, Card, Backdrop.
+  PlanarTracker, MotionVectors (optical flow), Camera, Card, Backdrop.
 - **3D from Blender**: track and solve the camera in Blender, export it
   with puke's script, and import it as a Camera keyed on every frame.
   Cards put images on flat planes in 3D, seen through it (signs, set
@@ -75,6 +75,7 @@ You need CMake 3.20+, a C++20 compiler, and these libraries:
 | OpenImageIO | everything (image files) |
 | OpenColorIO 2.1+ | everything (color) |
 | nlohmann/json 3.2+ | everything (project files) |
+| OpenCV 4 (core, imgproc, video) | everything (optical flow: MotionVectors) |
 | Qt 6.2+ (Widgets, OpenGL) and OpenGL | the GUI (optional) |
 | pybind11 2.6+ and Python 3.8+ headers | the Python module (optional) |
 | xvfb | the OpenGL overlay test (optional) |
@@ -83,7 +84,7 @@ On Ubuntu 24.04:
 
 ```sh
 sudo apt install build-essential cmake ninja-build \
-    libopenimageio-dev libopencolorio-dev nlohmann-json3-dev \
+    libopenimageio-dev libopencolorio-dev nlohmann-json3-dev libopencv-video-dev \
     qt6-base-dev libgl-dev pybind11-dev python3-dev xvfb
 ```
 

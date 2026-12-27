@@ -321,6 +321,11 @@ In planned order. Items further down are less settled.
     projecting the plate onto it.
 
 ### 7. Optical flow
+- Done: **MotionVectors** (step 1 of 4): forward and backward vectors
+  as channels, with OpenCV's DIS (fast, medium or fine). OpenCV is now a
+  required dependency (core, imgproc and video only).
+- Next, in order: VectorWarp (paint and textures that follow) with a
+  recipe; Retime and Denoise using the vectors; vector motion blur.
 - Dense motion vectors between frames, with OpenCV (DIS optical flow;
   agreed as a dependency for this). Gives SmartVector-style warping
   (paint or a texture on one frame following tattoos, flags, fabric),
@@ -359,6 +364,11 @@ assistant can work from one).
 ## Known gaps
 
 Smaller items already marked in the code:
+
+- **MotionVectors**: works out the whole frame's flow on every render,
+  even when only part of the frame is asked for, so the viewer showing a
+  different part of the same frame works it out again (0.3 s an HD frame
+  at medium). Vectors are 0 outside the display window (no overscan).
 
 - **Read**: reads whole rows however narrow the region asked for. Each
   render thread opens a frame's file once (open files are kept and reused

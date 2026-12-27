@@ -59,7 +59,7 @@ class TempDirTest(unittest.TestCase):
 class GraphTests(unittest.TestCase):
     def test_node_types(self):
         types = puke.node_types()
-        builtin = ["AddGrain", "Backdrop", "Blur", "Camera", "Card", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "FrameBlend", "FrameHold", "Grade", "Keyer", "LensDistortion", "Merge", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "STMap", "Shuffle", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "Write"]
+        builtin = ["AddGrain", "Backdrop", "Blur", "Camera", "Card", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "FrameBlend", "FrameHold", "Grade", "Keyer", "LensDistortion", "Merge", "MotionVectors", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "STMap", "Shuffle", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "Write"]
         self.assertEqual(types[:len(builtin)], builtin)
         self.assertTrue(all(t.startswith("ofx:") for t in types[len(builtin):]))
 
@@ -581,6 +581,27 @@ class ProjectTests(TempDirTest):
         self.assertTrue(t2.animated("track") and t2.animated("track2"))
         with self.assertRaisesRegex(puke.Error, "only Tracker and PlanarTracker nodes track"):
             move.track(1, 3)
+
+    def test_motion_vectors(self):
+        # A textured image sliding 2 pixels right a frame.
+        g = puke.Graph()
+        g.format = (128, 96)
+        bg = g.create("Constant", color=(0.3, 0.3, 0.3, 1))
+        grain = g.create("AddGrain", size=(3, 3, 3, 0), intensity=(0.4, 0.4, 0.4, 0))
+        g.connect(bg, grain)
+        hold = g.create("FrameHold", frame=1)
+        g.connect(grain, hold)
+        slide = g.create("Transform")
+        g.connect(hold, slide)
+        slide.set_key("translate", 1, (0, 0), "linear")
+        slide.set_key("translate", 3, (4, 0), "linear")
+        mv = g.create("MotionVectors")
+        g.connect(slide, mv)
+        img = puke.Engine().render(mv, frame=2, region=puke.Box(32, 24, 96, 72))
+        stats = img.stats()
+        self.assertAlmostEqual(stats["forward.u"]["mean"], 2, delta=0.2)
+        self.assertAlmostEqual(stats["backward.u"]["mean"], -2, delta=0.2)
+        self.assertAlmostEqual(stats["forward.v"]["mean"], 0, delta=0.2)
 
     def test_import_camera(self):
         # A camera exported from Blender, keyed where it moves, seeing a card.
