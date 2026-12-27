@@ -68,7 +68,7 @@ bool parseCount(const std::string& s, int& n) {
 // number of failed (frame, Write) pairs; a failure doesn't stop the others.
 int renderFrames(const std::vector<const puke::WriteNode*>& writes, int first, int last,
                  const puke::ProjectSettings& project, int threads, bool showNames) {
-    puke::Engine engine(puke::EngineOptions{.threads = threads});
+    puke::Engine engine(puke::EngineOptions{.threads = threads, .cacheBytes = puke::kFrameRangeCacheBytes});
     int failures = 0;
     for (int f = first; f <= last; ++f) {
         for (const puke::WriteNode* write : writes) {

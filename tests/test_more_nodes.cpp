@@ -717,7 +717,7 @@ static void testRetime() {
     CHECK_THROWS(e.info(retime, at(2, 1)), "Retime1: mode must be speed or frame, not 'fast'");
     retime.setParam("mode", std::string("speed"));
     retime.setParam("filter", std::string("optical"));
-    CHECK_THROWS(e.info(retime, at(2, 1)), "Retime1: filter must be nearest or blend, not 'optical'");
+    CHECK_THROWS(e.info(retime, at(2, 1)), "Retime1: filter must be nearest, blend or motion, not 'optical'");
 }
 
 namespace {
@@ -1399,7 +1399,7 @@ static void testDenoise() {
     CHECK_NEAR(renderChecked(dn, f10).pixel(2, 2)[0], 0.11f);  // of 0.09, 5, 0.11
 
     dn.setParam("method", std::string("both"));
-    CHECK_THROWS(Engine().render(dn, ctx, box), "Denoise1: method must be spatial or temporal, not 'both'");
+    CHECK_THROWS(Engine().render(dn, ctx, box), "Denoise1: method must be spatial, temporal or motion, not 'both'");
     dn.setParam("method", std::string("spatial"));
     g.connect(grain, dn, 0);
     dn.setParam("noise", Color{-1, 0, 0, 0});
@@ -1839,6 +1839,92 @@ static void testVectorWarp() {
     CHECK_THROWS(Engine().info(warp, at1), "VectorWarp1: frame 1 is more than 1000 frames from the reference frame");
 }
 
+// The mean absolute difference of channel 0 between two renders over `box`.
+static double meanDifference(const Image& a, const Image& b, const Box& box) {
+    double sum = 0;
+    for (int y = box.y0; y < box.y1; ++y)
+        for (int x = box.x0; x < box.x1; ++x) sum += std::fabs(a.pixel(x, y)[0] - b.pixel(x, y)[0]);
+    return sum / box.area();
+}
+
+static void testMotionRetime() {
+    // The Panel draws itself at any time, so frame 3.5 can be compared with
+    // a Retime showing its 3.5 from frames 3 and 4.
+    Graph g;
+    auto& panel = g.create<Panel>("Panel", false);
+    Node& mv = add(g, "MotionVectors", "MotionVectors1");
+    g.connect(panel, mv, 0);
+    Node& retime = add(g, "Retime", "Retime1");
+    g.connect(panel, retime, 0);
+    retime.setParam("mode", std::string("frame"));
+    retime.setParam("frame", 3.5);
+    RenderContext ctx;
+    ctx.frame = 1;
+    RenderContext half;
+    half.frame = 3.5;
+    const Box box{20, 20, 140, 100};  // the panel and some background
+    const Image truth = Engine().render(panel, half, box);
+
+    const double dissolve = meanDifference(Engine().render(retime, ctx, box), truth, box);
+    retime.setParam("filter", std::string("motion"));
+    CHECK_THROWS(Engine().info(retime, ctx), "Retime1: filter motion needs motion vectors: connect a MotionVectors");
+    g.connect(mv, retime, 1);
+    const Image followed = renderChecked(retime, ctx);
+    const double motion = meanDifference(followed, truth, box);
+    // Inside the panel it's ten times closer than a dissolve; round its
+    // edges, where the background comes out from behind it (which no
+    // vectors know), less so.
+    const Box inside{60, 45, 105, 75};
+    retime.setParam("filter", std::string("blend"));
+    const Image blended = Engine().render(retime, ctx, box);
+    retime.setParam("filter", std::string("motion"));
+    CHECK(meanDifference(followed, truth, inside) < meanDifference(blended, truth, inside) / 5);
+    CHECK(motion < dissolve / 2);
+
+    // On a whole frame, it's that frame (no vectors needed).
+    retime.setParam("frame", 3.0);
+    RenderContext at3;
+    at3.frame = 3;
+    CHECK(meanDifference(Engine().render(retime, ctx, box), Engine().render(panel, at3, box), box) == 0);
+
+    // Vectors without vector channels.
+    Node& plain = add(g, "Constant", "Plain");
+    g.connect(plain, retime, 1);
+    retime.setParam("frame", 3.5);
+    CHECK_THROWS(Engine().info(retime, ctx), "Retime1: the vectors input has no forward.u channel");
+}
+
+static void testMotionDenoise() {
+    // The Panel moving, with new grain on every frame: a median over frames
+    // lined up by their motion takes the grain out; one over frames as they
+    // are smears the moving panel.
+    Graph g;
+    auto& panel = g.create<Panel>("Panel", false);
+    Node& grain = add(g, "AddGrain", "Grain");
+    g.connect(panel, grain, 0);
+    grain.setParam("size", Color{0, 0, 0, 0});
+    grain.setParam("intensity", Color{0.04, 0.04, 0.04, 0});
+    grain.setParam("response", 0.0);
+    Node& mv = add(g, "MotionVectors", "MotionVectors1");
+    g.connect(grain, mv, 0);
+    Node& dn = add(g, "Denoise", "Denoise1");
+    g.connect(grain, dn, 0);
+    dn.setParam("method", std::string("temporal"));
+    RenderContext ctx;
+    ctx.frame = 4;
+    const Box inside{55, 40, 110, 80};
+    const Image clean = Engine().render(panel, ctx, inside);
+    const double noisy = meanDifference(Engine().render(grain, ctx, inside), clean, inside);
+    const double asTheyAre = meanDifference(Engine().render(dn, ctx, inside), clean, inside);
+    dn.setParam("method", std::string("motion"));
+    CHECK_THROWS(Engine().info(dn, ctx), "Denoise1: method motion needs motion vectors: connect a MotionVectors");
+    g.connect(mv, dn, 1);
+    const Image lined = renderChecked(dn, ctx);
+    const double lineUp = meanDifference(lined, clean, inside);
+    CHECK(lineUp < noisy / 2 && lineUp < asTheyAre / 2);
+    CHECK(lined.channels() == Engine().info(grain, ctx).channels);
+}
+
 static void testCornerPin() {
     Graph g;
     // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
@@ -1938,6 +2024,8 @@ int main() {
         testCameraFile();
         testMotionVectors();
         testVectorWarp();
+        testMotionRetime();
+        testMotionDenoise();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

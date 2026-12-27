@@ -6,6 +6,7 @@
 
 #include "Resample.h"
 #include "Specs.h"
+#include "Vectors.h"
 
 namespace puke {
 
@@ -32,25 +33,6 @@ Path pathOf(const Node& node, const RenderContext& ctx) {
     return p;
 }
 
-int channelIndex(const Image& img, const std::string& name) {
-    const auto& ch = img.channels();
-    auto it = std::find(ch.begin(), ch.end(), name);
-    return it == ch.end() ? -1 : int(it - ch.begin());
-}
-
-// Bilinear, holding the edge pixels beyond the image's region.
-double sampleEdge(const Image& img, double x, double y, int c) {
-    const Box& r = img.region();
-    const double sx = std::clamp(x - 0.5, double(r.x0), double(r.x1 - 1));
-    const double sy = std::clamp(y - 0.5, double(r.y0), double(r.y1 - 1));
-    const int x0 = int(std::floor(sx)), y0 = int(std::floor(sy));
-    const int x1 = std::min(x0 + 1, r.x1 - 1), y1 = std::min(y0 + 1, r.y1 - 1);
-    const double fx = sx - x0, fy = sy - y0;
-    const double a = img.pixel(x0, y0)[c], b = img.pixel(x1, y0)[c];
-    const double d = img.pixel(x0, y1)[c], e = img.pixel(x1, y1)[c];
-    return (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + e * fx) * fy;
-}
-
 }  // namespace
 
 std::vector<ParamSpec> VectorWarpNode::paramSpecs() const {
@@ -73,13 +55,9 @@ ImageInfo VectorWarpNode::computeInfo(const RenderContext& ctx, std::span<const 
     if (!src) src = inputs[0];  // the reference frame is this one
     const Box frame = inputs[1]->displayWindow;
     // Check the vectors it needs are there.
-    const std::string u = path.backward ? "backward.u" : "forward.u", v = path.backward ? "backward.v" : "forward.v";
     for (double f : path.frames) {
         const ImageInfo* vec = f == ctx.frame ? inputs[1] : inputInfoAt(1, f);
-        if (!vec) continue;
-        for (const auto& c : {u, v})
-            if (std::find(vec->channels.begin(), vec->channels.end(), c) == vec->channels.end())
-                throw Error(name() + ": the vectors input has no " + c + " channel (connect a MotionVectors to it)");
+        if (vec) vectors::require(*this, *vec, !path.backward);
     }
     ImageInfo info;
     info.displayWindow = frame;
@@ -105,16 +83,11 @@ Image VectorWarpNode::compute(const RenderContext& ctx, const Box& region, std::
     if (path.frames.empty()) return cropped(*src, region);  // the reference frame: as it is
 
     const Box frame = inputInfo(1).displayWindow;
-    struct Step {
-        const Image* vectors;
-        int u, v;
-    };
-    std::vector<Step> steps;
+    std::vector<vectors::Field> steps;
     for (double f : path.frames) {
         const Image* vec = f == ctx.frame ? inputs[1] : inputAt(1, f);
         if (!vec || vec->region().empty()) return out;  // no vectors there: nothing to follow
-        const std::string prefix = path.backward ? "backward." : "forward.";
-        steps.push_back({vec, channelIndex(*vec, prefix + "u"), channelIndex(*vec, prefix + "v")});
+        steps.emplace_back(*vec, !path.backward);
     }
 
     const int n = src->numChannels();
@@ -126,10 +99,9 @@ Image VectorWarpNode::compute(const RenderContext& ctx, const Box& region, std::
             // Follow this pixel back to the reference frame.
             double px_ = x + 0.5, py_ = y + 0.5;
             bool lost = !(frame.contains(x, y));
-            for (const Step& s : steps) {
+            for (const vectors::Field& s : steps) {
                 if (lost) break;
-                const double du = sampleEdge(*s.vectors, px_, py_, s.u), dv = sampleEdge(*s.vectors, px_, py_, s.v);
-                px_ += du, py_ += dv;
+                s.step(px_, py_);
                 lost = !(px_ >= frame.x0 && px_ <= frame.x1 && py_ >= frame.y0 && py_ <= frame.y1);
             }
             if (lost) continue;

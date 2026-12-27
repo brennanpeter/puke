@@ -28,6 +28,13 @@ struct EngineOptions {
     std::size_t cacheBytes = 0;
 };
 
+// The tile cache for rendering a range of frames (puke_render, the GUI's
+// render dialog). Each frame is rendered once, but nodes that read other
+// frames (MotionVectors, and what follows its vectors: VectorWarp, Retime
+// and Denoise in motion mode) need the same frames' work again for the
+// next frame, which the cache keeps.
+inline constexpr std::size_t kFrameRangeCacheBytes = std::size_t(2) << 30;
+
 struct RenderStats {
     int nodesComputed = 0;
     long long pixelsComputed = 0;

@@ -16,7 +16,7 @@ checks.
 | [Glow](glow/recipe.md) | Bright lights blooming into the air around them |
 | [Sign replacement with a tracked patch](sign-replacement/recipe.md) | A new sign stuck to a wall in a moving shot, with the plate's light, focus and motion blur |
 | [Motion blur on an animated element](motion-blur/recipe.md) | An element animated in the comp, smeared along its path like everything the camera filmed |
-| [Retime and speed ramp](retime/recipe.md) | Slow motion, fast motion and ramps between them, blending or holding frames |
+| [Retime and speed ramp](retime/recipe.md) | Slow motion, fast motion and ramps between them, holding, blending or following the motion between frames |
 | [Matching the plate's grain](grain-matching/recipe.md) | Clean elements grained like the footage, measured from the plate |
 | [Denoise and regrain](denoise-regrain/recipe.md) | Comp on a denoised plate, then put the plate's own grain back |
 | [Screen replacement in perspective](screen-replacement/recipe.md) | A picture pinned to a screen seen at an angle, tracked by four markers, with the plate's focus |

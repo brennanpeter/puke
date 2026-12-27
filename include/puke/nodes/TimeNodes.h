@@ -130,11 +130,18 @@ public:
 //   speed   (double, 1)      input frames per frame: 0.5 is half speed, 2
 //                            double, negative plays backwards
 //   frame   (double, 1)      frame mode: the input's frame to show
-//   filter  (choice, blend)  between frames: "nearest" or "blend"
+//   filter  (choice, blend)  between frames: "nearest", "blend" or "motion"
 //
 // The input's frames between which it blends are rendered whole, and a
 // Read upstream gives its nearest file for a time between frames, so the
 // blend is of two whole frames: it dissolves rather than follows motion.
+//
+// "motion" follows it instead: with motion vectors of the same input (a
+// MotionVectors on it) in input 2, each of the two frames is moved part
+// of the way along the motion to the time between them before they're
+// blended, so a moving thing lands where it would be in between rather
+// than showing twice. Where the vectors are wrong (things appearing from
+// behind others, fast blurry motion) it can tear or smear.
 class RetimeNode : public Node {
 public:
     std::string description() const override {
@@ -145,7 +152,9 @@ public:
     const char* typeName() const override { return "Retime"; }
     bool dependsOnFrame() const override { return false; }
     std::vector<ParamSpec> paramSpecs() const override;
-    int maxInputs() const override { return 1; }
+    int maxInputs() const override { return 2; }
+    bool inputOptional(int index) const override { return index == 1; }
+    std::string inputLabel(int index) const override { return index == 1 ? "vectors" : ""; }
 
     // The input's time shown at ctx.frame (between frames, before filtering).
     double sourceTime(const RenderContext& ctx) const;
@@ -156,12 +165,14 @@ public:
     void appendHash(Hasher& h, const RenderContext& ctx) const override;
     ImageInfo computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const override;
     Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const override;
+    Box inputRegion(const RenderContext& ctx, int index, const Box& outputRegion) const override;
 
 private:
     // The input's frames to show at ctx.frame, and how much of each.
     struct Blend {
         std::vector<double> frames;
         std::vector<float> weights;
+        bool motion = false;  // follow the vectors between them
     };
     Blend blend(const RenderContext& ctx) const;
 };

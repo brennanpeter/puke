@@ -1,7 +1,7 @@
 ---
 title: Denoise and regrain
 summary: Take the grain out of the plate to key and comp on a clean image, then put the plate's own grain back over the finished comp, so new parts carry the same grain as the footage.
-nodes: Denoise, Keyer, Merge
+nodes: Denoise, Keyer, Merge, MotionVectors
 footage: 08_4a 200-223
 ---
 
@@ -24,6 +24,8 @@ the plate's grain") is the other way to grain new parts; regrain needs
 no measuring of size or response, and the grain is the real thing.
 
 Here it's the green screen comp again, keyed from the denoised plate.
+Beside it are the two ways of denoising over time, for comparison (see
+"Denoising over time").
 
 ## The graph
 
@@ -46,6 +48,32 @@ Plate ─┬─► Denoise ─┬─► Key ─► ... (the green screen key) ..
 - **Grain** (Merge, `minus`: A − B): the plate (A) minus the denoised
   plate (B): the grain on its own, around 0.
 - **Regrain** (Merge, `plus`, `bbox` B): the grain added over the comp.
+- **Temporal** (Denoise, `method` temporal) and **MotionDenoise**
+  (Denoise, `method` motion, with **Vectors**, a MotionVectors of the
+  plate, in its second input): the other way to denoise, below.
+
+## Denoising over time
+
+Grain changes on every frame; the picture mostly doesn't. So the same
+point over a few frames has the same color plus different grain, and
+the median of those few values is the color without it. That's a
+temporal denoise (`frames` 2: five frames, two either side). It keeps
+detail that a spatial denoise can soften, because it doesn't mix a
+pixel with its neighbours.
+
+The catch is movement. `method` temporal takes the same pixel on every
+frame, which is only the same point if nothing moves: on a locked-off
+shot. Here the actor moves his head, and Temporal turns the hair into
+smeared blocks. `method` motion follows each point from frame to frame
+with motion vectors first, so the five values really are one point:
+MotionDenoise keeps every strand. Where a point can't be followed
+(something coming out from behind another, or leaving the frame), the
+median leans on the frames that can.
+
+To use it, add a MotionVectors on the plate and connect it to Denoise's
+second input. It's slower than spatial, and on this plate spatial takes
+out more grain (0.0015 against 0.0021); motion keeps the finest detail
+best. Try both on your shot.
 
 ## Step by step
 
@@ -89,8 +117,8 @@ moves, but anything moving smears.
   the plate) without moving the grain layer the same way: the plate's
   grain then lands in the wrong place. Make the grain from the plate as
   it's used.
-- **Temporal denoise on a moving shot**: ghosts and smears. Use spatial,
-  or keep temporal to locked-off shots.
+- **Temporal denoise on a moving shot**: ghosts and smears. Use
+  `method` motion, or spatial; keep temporal to locked-off shots.
 - **Grain that's too weak over the new parts**: the denoise leaves the
   softest part of the grain behind, so the grain layer is a bit weaker
   and finer than the plate's (here 0.0039 against 0.0051). Usually it's
@@ -103,7 +131,7 @@ Numbers to measure (regions are `x0 y0 x1 y1` in pixels): `noise` and
 `grain_size` with `measure_grain`, `min`, `max` and `mean` with
 `pixel_stats`. puke's tests check the example comp against them. The
 patch at 100 100 is clean green screen in the plate, and background in
-the comp; 800 190 is in the hair.
+the comp; 800 190 and 760 240 are in the hair.
 
 | Node | Frame | Region | Channel | Stat | Expect | Why |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -116,9 +144,16 @@ the comp; 800 190 is in the hair.
 | Grain | 200 | 800 190 900 260 | G | noise | ≤ 0.0035 | No more in the hair than on the screen: no detail in the grain |
 | Regrain | 200 | 100 100 300 200 | G | noise | 0.0033 to 0.0045 | The background now has the plate's grain |
 | Regrain | 200 | 100 100 300 200 | G | mean | 0.129 to 0.131 | Without changing its color |
+| MotionDenoise | 205 | 100 100 300 200 | G | noise | ≤ 0.0025 | Over time, the grain is mostly gone too (0.0021, from 0.0051) |
+| MotionDenoise | 205 | 100 100 300 200 | G | mean | 0.254 to 0.256 | Without changing the color |
+| MotionDenoise | 205 | 760 240 840 320 | G | noise | ≥ 0.093 | The moving hair keeps its detail (0.0973; 0.1001 in the plate) |
+| MotionDenoise | 205 | 760 240 840 320 | G | max | ≥ 1.18 | and its bright strands (1.215; 1.310 in the plate) |
+| Temporal | 205 | 760 240 840 320 | G | noise | ≤ 0.088 | Not following the movement smears the hair (0.0816) |
+| Temporal | 205 | 760 240 840 320 | G | max | ≤ 1.15 | and dims its bright strands (1.082) |
 
 By eye: view the Grain node with the exposure raised a lot: even grain,
-no picture. Then play the Regrain node zoomed in on the hair over the
+no picture. Compare Temporal and MotionDenoise on frame 205, zoomed in
+on the back of the head. Then play the Regrain node zoomed in on the hair over the
 background.
 
 ## Going further

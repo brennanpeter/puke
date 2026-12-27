@@ -28,7 +28,8 @@ void RenderJob::start() {
 }
 
 void RenderJob::run() {
-    puke::Engine engine;  // every core; no tile cache: each frame is rendered once
+    // Every core, and a cache for what neighbouring frames share (see kFrameRangeCacheBytes).
+    puke::Engine engine(puke::EngineOptions{.cacheBytes = puke::kFrameRangeCacheBytes});
     int done = 0;
     for (int f = first_; f <= last_; ++f) {
         for (const Task& t : tasks_) {

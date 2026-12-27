@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Resample.h"
 #include "Specs.h"
+#include "Vectors.h"
 
 namespace puke {
 
@@ -198,8 +200,9 @@ std::vector<ParamSpec> RetimeNode::paramSpecs() const {
              "Input frames per frame, from the project's first frame: 0.5 is half speed, negative plays backwards", -4,
              4),
         make("frame", Kind::Double, 1.0, "Frame mode: the input's frame to show (key it to retime)", 0, 1000),
-        choice("filter", {"nearest", "blend"}, "blend",
-               "Between the input's frames: the nearest one, or the two either side blended"),
+        choice("filter", {"nearest", "blend", "motion"}, "blend",
+               "Between the input's frames: the nearest one, the two either side blended, or blended following "
+               "their motion (needs a MotionVectors of the input in input 2)"),
     };
 }
 
@@ -242,21 +245,42 @@ RetimeNode::Blend RetimeNode::blend(const RenderContext& ctx) const {
     const double t = sourceTime(ctx);
     const auto filter = param<std::string>("filter", "blend");
     if (filter == "nearest") return {{std::floor(t + 0.5)}, {1.0f}};
-    if (filter != "blend") throw Error(name() + ": filter must be nearest or blend, not '" + filter + "'");
+    if (filter != "blend" && filter != "motion")
+        throw Error(name() + ": filter must be nearest, blend or motion, not '" + filter + "'");
     const double before = std::floor(t);
     if (t == before) return {{t}, {1.0f}};
     const float after = static_cast<float>(t - before);  // how close the next frame is
-    return {{before, before + 1}, {1 - after, after}};
+    return {{before, before + 1}, {1 - after, after}, filter == "motion"};
 }
 
-std::vector<double> RetimeNode::inputFrames(const RenderContext& ctx, int) const { return blend(ctx).frames; }
+std::vector<double> RetimeNode::inputFrames(const RenderContext& ctx, int index) const {
+    const Blend b = blend(ctx);
+    if (index == 0) return b.frames;
+    // The vectors: forward on the frame before, backward on the one after.
+    return b.motion ? b.frames : std::vector<double>{};
+}
+
+Box RetimeNode::inputRegion(const RenderContext& ctx, int, const Box& outputRegion) const {
+    if (!blend(ctx).motion) return outputRegion;
+    return outputRegion.unite(inputInfo(0).displayWindow);  // things move in from anywhere in the frame
+}
 
 void RetimeNode::appendHash(Hasher& h, const RenderContext& ctx) const {
     for (float w : blend(ctx).weights) h.add(static_cast<double>(w));
 }
 
 ImageInfo RetimeNode::computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const {
-    const std::vector<double> frames = blend(ctx).frames;
+    const Blend b = blend(ctx);
+    if (param<std::string>("filter", "blend") == "motion" && (inputs.size() < 2 || !inputs[1]))
+        throw Error(name() + ": filter motion needs motion vectors: connect a MotionVectors (on the same input) to "
+                             "input 2");
+    if (b.motion) {
+        for (std::size_t i = 0; i < 2; ++i) {
+            const ImageInfo* vec = b.frames[i] == ctx.frame ? inputs[1] : inputInfoAt(1, b.frames[i]);
+            if (vec) vectors::require(*this, *vec, i == 0);
+        }
+    }
+    const std::vector<double> frames = b.frames;
     ImageInfo info = infoAt(*this, ctx, inputs, frames[0]);
     for (double f : frames) info.dataWindow = info.dataWindow.unite(infoAt(*this, ctx, inputs, f).dataWindow);
     return info;
@@ -266,7 +290,53 @@ Image RetimeNode::compute(const RenderContext& ctx, const Box& region, std::span
     const Blend b = blend(ctx);
     const Image& first = imageAt(*this, ctx, inputs, b.frames[0]);
     if (b.frames.size() == 1) return cropped(first, region);
-    return weighFrames(*this, ctx, region, inputs, b.frames, b.weights, first.channels());
+    if (!b.motion) return weighFrames(*this, ctx, region, inputs, b.frames, b.weights, first.channels());
+
+    // Following the motion: a point that moves from xa (on the frame
+    // before) to xa + F (on the one after) is at xa + w F in between, so
+    // the output's pixel p shows the frame before at p - w F and the frame
+    // after at p + (1 - w) F, F worked out where the point is on each
+    // (forward vectors on the frame before, backward ones on the one after,
+    // a few steps to settle).
+    const Image& second = imageAt(*this, ctx, inputs, b.frames[1]);
+    auto vecAt = [&](double f) {
+        const Image* v = f == ctx.frame ? inputs[1] : inputAt(1, f);
+        if (!v) throw Error(name() + ": no motion vectors for frame " + std::to_string(f));
+        return v;
+    };
+    const vectors::Field fwd(*vecAt(b.frames[0]), true), bwd(*vecAt(b.frames[1]), false);
+    const float w = b.weights[1];
+    const ChannelList& channels = first.channels();
+    const int n = int(channels.size());
+    Image out(region, channels);
+    std::vector<int> fromSecond(n);
+    for (int c = 0; c < n; ++c) fromSecond[c] = second.channelIndex(channels[c]);
+    std::vector<float> a(first.numChannels()), z(second.numChannels());
+    for (int y = region.y0; y < region.y1; ++y) {
+        if (ctx.cancelled()) throw Cancelled();
+        float* px = out.pixel(region.x0, y);
+        for (int x = region.x0; x < region.x1; ++x, px += n) {
+            const double cx = x + 0.5, cy = y + 0.5;
+            double ax = cx, ay = cy, zx = cx, zy = cy;
+            for (int i = 0; i < 3; ++i) {
+                if (fwd.usable()) {
+                    const double u = vectors::sampleEdge(*fwd.image, ax, ay, fwd.u);
+                    const double v = vectors::sampleEdge(*fwd.image, ax, ay, fwd.v);
+                    ax = cx - w * u, ay = cy - w * v;
+                }
+                if (bwd.usable()) {
+                    const double u = vectors::sampleEdge(*bwd.image, zx, zy, bwd.u);
+                    const double v = vectors::sampleEdge(*bwd.image, zx, zy, bwd.v);
+                    zx = cx - (1 - w) * u, zy = cy - (1 - w) * v;
+                }
+            }
+            resample::sample(first, ax, ay, resample::Filter::Cubic, a);
+            resample::sample(second, zx, zy, resample::Filter::Cubic, z);
+            for (int c = 0; c < n; ++c)
+                px[c] = (1 - w) * a[c] + w * (fromSecond[c] >= 0 ? z[fromSecond[c]] : 0.0f);
+        }
+    }
+    return out;
 }
 
 }  // namespace puke
