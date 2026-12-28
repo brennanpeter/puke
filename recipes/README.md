@@ -38,6 +38,12 @@ python3 recipes/get_footage.py green-screen-key    # one recipe's
 
 Then open a recipe's `example.puke` in puke_gui.
 
+Where puke is installed (with CMake or pip), the command is
+`puke-get-footage` (or `get_footage.py` in the installed recipe book),
+and the footage goes into `~/.local/share/puke/recipes` (or
+`$PUKE_RECIPES_HOME`), with copies of the recipes' folders next to it:
+open the example comps from there.
+
 ## Writing a recipe
 
 A recipe is a folder here named for the effect (`green-screen-key`),

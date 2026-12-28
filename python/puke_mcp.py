@@ -629,7 +629,7 @@ def build_server(session: Session) -> MCPServer:
             raise ValueError(f"no recipe {name!r}: list_recipes gives their names")
         text = recipe.text + f"\n\nExample comp: {recipe.example}\n"
         if not recipe.footage.present():
-            text += f"(its footage isn't downloaded: python3 {puke_recipes.RECIPES_DIR / 'get_footage.py'} {name})\n"
+            text += f"(its footage isn't downloaded: {puke_recipes.footage_command(name)})\n"
         if include_example:
             text += "\n```json\n" + recipe.example.read_text(encoding="utf-8") + "\n```\n"
         return text

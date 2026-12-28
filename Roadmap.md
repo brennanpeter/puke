@@ -263,10 +263,18 @@ In planned order. Items further down are less settled.
   puke_gui and puke_render with their libraries, about 120 MB, for
   systems as new as the one it's built on. Its render matched the
   build's exactly, and puke_gui ran from it on a bare X display.
-- Next: the pip-installable module, with the MCP server and the recipe
-  book (its footage downloaded into a folder of the user's own, as the
-  installed recipe book may not be writable). Then building the
-  AppImage on GitHub for releases, and trying it on a clean system.
+- Done: pip (`pyproject.toml`, scikit-build-core): the Python module,
+  `puke-mcp` (bringing the MCP SDK) and the recipe book, with
+  `puke-get-footage` downloading footage into the user's data folder
+  beside copies of the example comps. `packaging/wheel.sh` builds a
+  wheel with the libraries inside (auditwheel); the MCP client test
+  passed against both kinds of install.
+- Next: building the AppImage and wheels (one per Python version) on
+  GitHub for releases, on the oldest system they're for, and trying
+  them on a clean one. With OpenImageIO built for puke (without the
+  GDAL, MySQL and video codecs Ubuntu's brings along) both would be
+  much smaller; the wheel is 113 MB now, over PyPI's 100 MB limit.
+  The name on PyPI: "puke" is taken (puke-vfx for now).
 
 ### 3. Grain
 - Done: **AddGrain** (size and intensity per channel, a brightness
