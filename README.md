@@ -184,7 +184,10 @@ CG goes the other way: render it in Blender and comp it in puke.
 (Render Properties > puke Set Extension) makes rough geometry of the
 filmed set into shadow catchers showing the plate, and sets the render up
 for puke: multilayer EXRs with the CG and a light ratio, its shadows and
-bounce on the set, to multiply the plate by. puke reads Blender's
+bounce on the set, to multiply the plate by. Its De-light Set gives the
+set its own colour (the plate divided by the set's light, rendered in
+Blender), so CG reflecting the set or lit by its bounce doesn't see the
+set's light twice. puke reads Blender's
 multilayer EXRs (and Blender 5's multi-part ones) with the Combined pass
 as R, G, B and A and the other passes by name. A Vector pass works as
 motion vectors wherever MotionVectors' do, so VectorBlur can blur CG with

@@ -90,18 +90,26 @@ In Blender:
    shadow catchers showing the plate, puts the plate behind the camera
    view, and sets Cycles, a transparent film, the Shadow Catcher pass
    and multilayer EXR output.
-6. **Match brightness**: render a frame and compare the CG with
+6. **De-light Set** (the button below it), for shiny CG or CG close to
+   the set: it renders the set's light alone (twice, quickly, on every
+   frame) and shows the set's own colour on it, the plate divided by its
+   light, instead of the plate. The plate is already lit, so without it
+   CG reflecting the set, or lit by light bouncing off it, sees the set's
+   light twice. Do it again after changing the lights or the set. (The
+   recipe's shot is locked off, so its script does one frame.)
+7. **Match brightness**: render a frame and compare the CG with
    something in the plate of a similar color under the same light (here
    the book's pages, 0.55 in red, against Suzanne's 0.51). Change the
-   lights' strength, not the comp, until they agree.
-7. **Render** the animation (or one frame, if nothing moves).
+   lights' strength, not the comp, until they agree (and De-light Set
+   again).
+8. **Render** the animation (or one frame, if nothing moves).
 
 In puke:
 
-8. **Read** the render and the plate.
-9. **Shuffle** the Shadow Catcher pass into RGB, and **Merge** it with
+9. **Read** the render and the plate.
+10. **Shuffle** the Shadow Catcher pass into RGB, and **Merge** it with
    the plate in `multiply`.
-10. **Merge** the CG `over` that, after matching the plate's focus
+11. **Merge** the CG `over` that, after matching the plate's focus
     (Blur), grain (see "Matching the plate's grain") and lens distortion
     (LensDistortion, if the plate has it), in that order.
 
@@ -122,7 +130,8 @@ In puke:
 - **Grading the ratio**: it's a ratio of light, not a picture; it only
   multiplies the plate. Change the lighting in Blender instead.
 - **Rendering the set's own materials**: Set Up for puke replaces the
-  set objects' materials with the plate. Keep the set as proxy geometry
+  set objects' materials with the plate (De-light Set, with the plate
+  divided by its light). Keep the set as proxy geometry
   only, not the CG.
 - **Blender's view transform**: it doesn't matter for EXRs (they're
   scene-linear whatever the view), but compare CG and plate in puke, or
