@@ -11,6 +11,7 @@
 #include "puke/core/FramePattern.h"
 #include "puke/engine/Engine.h"
 #include "puke/nodes/ReadNode.h"
+#include "ReadWatcher.h"
 #include "puke/nodes/Registry.h"
 #include "puke/project/CameraFile.h"
 #include "puke/nodes/TrackerNode.h"
@@ -213,6 +214,7 @@ private:
 
 Document::Document(QObject* parent) : QObject(parent), graph_(std::make_unique<puke::Graph>()) {
     connect(&undo_, &QUndoStack::cleanChanged, this, [this](bool clean) { emit dirtyChanged(!clean); });
+    watcher_ = new ReadWatcher(*this);  // a child: shows Reads' files again when they change on disk
 }
 
 Document::~Document() {

@@ -169,6 +169,7 @@ if(PUKE_GUI)
             gui/ParamInteractWidget.cpp
             gui/ProjectSettingsDialog.cpp
             gui/PropertiesPanel.cpp
+            gui/ReadWatcher.cpp
             gui/RenderDialog.cpp
             gui/RenderJob.cpp
             gui/RotoTool.cpp
