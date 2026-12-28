@@ -1925,6 +1925,55 @@ static void testMotionDenoise() {
     CHECK(lined.channels() == Engine().info(grain, ctx).channels);
 }
 
+static void testVectorBlur() {
+    // The Panel draws itself at any time, so a real shutter is the average
+    // of many renders across it: VectorBlur should get close to that.
+    Graph g;
+    auto& panel = g.create<Panel>("Panel", false);
+    Node& mv = add(g, "MotionVectors", "MotionVectors1");
+    g.connect(panel, mv, 0);
+    Node& blur = add(g, "VectorBlur", "VectorBlur1");
+    g.connect(panel, blur, 0);
+    RenderContext ctx;
+    ctx.frame = 4;
+    CHECK_THROWS(Engine().info(blur, ctx), "VectorBlur1: connect motion vectors (a MotionVectors) to input 2");
+    g.connect(mv, blur, 1);
+    blur.setParam("shutter", 1.0);
+
+    const Box box{10, 10, 150, 110};
+    Image truth(box, {"R", "G", "B", "A"});
+    const int n = 41;
+    for (int i = 0; i < n; ++i) {
+        RenderContext at;
+        at.frame = 4 - 0.5 + (i + 0.5) / n;
+        const Image f = Engine().render(panel, at, box);
+        for (int y = box.y0; y < box.y1; ++y)
+            for (int x = box.x0; x < box.x1; ++x) truth.pixel(x, y)[0] += f.pixel(x, y)[0] / n;
+    }
+    const Image sharp = Engine().render(panel, ctx, box);
+    const Image blurred = renderChecked(blur, ctx);
+    const double before = meanDifference(sharp, truth, box), after = meanDifference(blurred, truth, box);
+    // On the moving background it's close to the real thing; round the
+    // panel's edges less so (a pixel follows only its own motion, so the
+    // panel doesn't smear over the background behind it).
+    const Box background{10, 95, 150, 110};
+    CHECK(meanDifference(blurred, truth, background) < meanDifference(sharp, truth, background) / 3);
+    CHECK(after < before / 1.5);
+    CHECK(blurred.channels() == sharp.channels());
+
+    // No shutter, no blur.
+    blur.setParam("shutter", 0.0);
+    CHECK(meanDifference(Engine().render(blur, ctx, box), sharp, box) < 1e-6);
+    blur.setParam("shutter", -1.0);
+    CHECK_THROWS(Engine().info(blur, ctx), "VectorBlur1: shutter must be between 0 and 4 frames");
+
+    // Vectors without vector channels.
+    blur.setParam("shutter", 0.5);
+    Node& plain = add(g, "Constant", "Plain");
+    g.connect(plain, blur, 1);
+    CHECK_THROWS(Engine().info(blur, ctx), "VectorBlur1: the vectors input has no forward.u channel");
+}
+
 static void testCornerPin() {
     Graph g;
     // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
@@ -2026,6 +2075,7 @@ int main() {
         testVectorWarp();
         testMotionRetime();
         testMotionDenoise();
+        testVectorBlur();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

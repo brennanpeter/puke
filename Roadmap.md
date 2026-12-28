@@ -341,16 +341,17 @@ In planned order. Items further down are less settled.
   temporal smears it). puke_render and the render dialog now keep a 2 GB
   tile cache, so neighbouring frames share their vectors: the "Paint
   that follows skin" movie renders in 65 s instead of 3.5 minutes.
-- Next: vector motion blur (step 4).
+- Done: **VectorBlur** (step 4): motion blur along the vectors, for a
+  shutter in frames, centred as in Blender; in the Retime recipe, a
+  double-speed retime with the blur a 180° shutter would have recorded.
+  Optical flow's four steps are done.
+- Later: vector blur that smears a moving thing's edges over what's
+  behind it (each pixel now follows only its own vectors); a shutter
+  that opens on the frame or closes on it, not only centred; reading
+  Blender's Vector pass, so CG renders blur with their exact motion.
 - Later: MotionVectors working out only the direction asked for
   (VectorWarp uses one, and pays for both); holding paint out where
   something passes in front (occlusion).
-- Dense motion vectors between frames, with OpenCV (DIS optical flow;
-  agreed as a dependency for this). Gives SmartVector-style warping
-  (paint or a texture on one frame following tattoos, flags, fabric),
-  retiming that follows motion instead of dissolving, vector motion
-  blur, and temporal denoising of shots that move (frames lined up by
-  their motion before the median).
 
 ### Also, smaller
 - Cancelling `puke_render` and Python renders; built-in nodes checking
@@ -393,6 +394,9 @@ Smaller items already marked in the code:
   region, since things can move in from anywhere in it. Neither knows
   about occlusion (things coming out from behind others), so a retime
   can tear at the edges of moving things.
+- **VectorBlur**: each pixel averages along its own vectors, so a moving
+  thing doesn't smear over a still background behind it, and optical
+  flow's soft edges blur a little of the background with it.
 
 - **Read**: reads whole rows however narrow the region asked for. Each
   render thread opens a frame's file once (open files are kept and reused
