@@ -2253,6 +2253,106 @@ static void testCornerPin() {
     CHECK_THROWS(Engine().render(pin, {}, frame), "CornerPin1: the corners can't be pinned");
 }
 
+static void testErode() {
+    // Noise filling a 40 x 30 frame, against the smallest (or largest)
+    // value in a circle worked out the slow way, with the frame's edges
+    // extended outwards.
+    const Box frame{0, 0, 40, 30};
+    auto noise = [](int x, int y, int c) {
+        unsigned h = unsigned(x) * 73856093u ^ unsigned(y) * 19349663u ^ unsigned(c) * 83492791u;
+        h ^= h >> 13;
+        h *= 0x5bd1e995u;
+        return float((h ^ (h >> 15)) % 1000) / 1000.0f;
+    };
+    auto circle = [&](int x, int y, int c, int r, bool shrink) {
+        float v = shrink ? 1e9f : -1e9f;
+        for (int dy = -r; dy <= r; ++dy)
+            for (int dx = -r; dx <= r; ++dx) {
+                if (dx * dx + dy * dy > r * r) continue;
+                const float s = noise(std::clamp(x + dx, 0, 39), std::clamp(y + dy, 0, 29), c);
+                v = shrink ? std::min(v, s) : std::max(v, s);
+            }
+        return v;
+    };
+    Graph g;
+    Node& src = g.add(std::make_unique<SourceNode>("Noise", frame, ChannelList{"R", "A"}, noise, frame));
+    Node& erode = add(g, "Erode", "Erode");
+    g.connect(src, erode, 0);
+    for (double size : {1.0, 3.0, 2.5, -2.0, -1.25}) {
+        erode.setParam("size", size);
+        const bool shrink = size > 0;
+        const int lo = int(std::floor(std::abs(size))), hi = int(std::ceil(std::abs(size)));
+        const float t = float(std::abs(size) - lo);
+        const Image out = renderChecked(erode);
+        CHECK((out.region() == (shrink ? frame : frame.padded(hi))));
+        double worst = 0;
+        for (int y = out.region().y0; y < out.region().y1; ++y)
+            for (int x = out.region().x0; x < out.region().x1; ++x)
+                for (int c = 0; c < 2; ++c) {
+                    const float a = circle(x, y, c, lo, shrink), b = circle(x, y, c, hi, shrink);
+                    worst = std::max(worst, double(std::fabs(out.pixel(x, y)[c] - (a + t * (b - a)))));
+                }
+        CHECK(worst < 1e-6);
+    }
+
+    // A matte smaller than the frame shrinks from all its sides, but one
+    // filling the frame isn't eaten in from the frame's edges.
+    Graph g2;
+    Node& box = g2.add(std::make_unique<SourceNode>("Box", Box{10, 10, 30, 20}, ChannelList{"A"},
+                                                    [](int, int, int) { return 1.0f; }, frame));
+    Node& e2 = add(g2, "Erode", "Erode");
+    g2.connect(box, e2, 0);
+    e2.setParam("size", 2.0);
+    Image out = renderChecked(e2);
+    CHECK(out.pixel(12, 12)[0] == 1 && out.pixel(11, 15)[0] == 0 && out.pixel(27, 17)[0] == 1 && out.pixel(28, 15)[0] == 0);
+    Graph g3;
+    Node& full = g3.add(std::make_unique<SourceNode>("Full", frame, ChannelList{"A"},
+                                                     [](int, int, int) { return 1.0f; }, frame));
+    Node& e3 = add(g3, "Erode", "Erode");
+    g3.connect(full, e3, 0);
+    e3.setParam("size", 5.0);
+    out = renderChecked(e3);
+    CHECK(out.pixel(0, 0)[0] == 1 && out.pixel(39, 29)[0] == 1);
+}
+
+static void testLightWrap() {
+    // An element filling the left half of a 40 x 20 frame (premultiplied,
+    // 0.2), over a background of 2.
+    const Box frame{0, 0, 40, 20};
+    Graph g;
+    Node& fg = g.add(std::make_unique<SourceNode>("Fg", frame, ChannelList{"R", "G", "B", "A"},
+                                                  [](int x, int, int c) { return x < 20 ? (c == 3 ? 1.0f : 0.2f) : 0.0f; },
+                                                  frame));
+    Node& bg = g.add(std::make_unique<SourceNode>("Bg", frame, ChannelList{"R", "G", "B", "A"},
+                                                  [](int, int, int c) { return c == 1 ? 1.0f : 2.0f; }, frame));
+    Node& wrap = add(g, "LightWrap", "Wrap");
+    g.connect(fg, wrap, 0);
+
+    // No background: the element untouched.
+    Image out = renderChecked(wrap);
+    CHECK(out.pixel(19, 10)[0] == 0.2f);
+
+    g.connect(bg, wrap, 1);
+    wrap.setParam("size", 10.0);
+    out = renderChecked(wrap);
+    // The gaussian's weights, 10 pixels across.
+    std::vector<double> k;
+    double sum = 0;
+    for (int j = -5; j <= 5; ++j) sum += k.emplace_back(std::exp(-j * j / (2 * (10.0 / 6) * (10.0 / 6))));
+    double inside = 0;  // the blurred alpha at x = 19, its last column
+    for (int j = -5; j <= 5; ++j) inside += (19 + j < 20 ? k[j + 5] : 0) / sum;
+    // At the edge, the background's light (2 in red, 1 in green) times how
+    // far out of the element the blurred alpha reaches.
+    CHECK(std::fabs(out.pixel(19, 10)[0] - (0.2 + 2 * (1 - inside))) < 1e-5);
+    CHECK(std::fabs(out.pixel(19, 10)[1] - (0.2 + 1 * (1 - inside))) < 1e-5);
+    CHECK(out.pixel(19, 10)[3] == 1);                                     // alpha untouched
+    CHECK(out.pixel(5, 10)[0] == 0.2f);                                   // nothing deep inside
+    CHECK(out.pixel(2, 0)[0] == 0.2f && out.pixel(2, 19)[0] == 0.2f);    // nor along the frame's edges
+    CHECK(out.pixel(25, 10)[0] == 0);                                     // nor outside it
+    wrap.setParam("intensity", 0.5);
+    CHECK(std::fabs(renderChecked(wrap).pixel(19, 10)[0] - (0.2 + 1 * (1 - inside))) < 1e-5);
+}
+
 int main() {
     try {
         testCrop();
@@ -2291,6 +2391,8 @@ int main() {
         testBlenderVectors();
         testHDRMerge();
         testStitch360();
+        testErode();
+        testLightWrap();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

@@ -244,6 +244,11 @@ In planned order. Items further down are less settled.
   element), a corner pin (signs in perspective), optical flow (retimes
   without ghosting), a light wrap and an erode for keys. More recipes
   as those nodes land.
+- Done: **Erode** (shrinks or grows by fractions of a pixel, in a
+  circle, without eating in from the frame's edges) and **LightWrap**
+  (the background blurred, just inside the foreground's edge, added to
+  it); the green screen recipe uses LightWrap, and Erode for fringes and
+  core mattes.
 - Recipes in puke_gui itself (a Help menu that shows them), rather than
   only on GitHub.
 

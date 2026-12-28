@@ -134,16 +134,31 @@
       ]
     },
     {
+      "name": "LightWrap",
+      "type": "LightWrap",
+      "inputs": [
+        "Premult",
+        "Background"
+      ],
+      "params": {
+        "size": 30
+      },
+      "position": [
+        150.0,
+        600.0
+      ]
+    },
+    {
       "name": "Comp",
       "type": "Merge",
       "inputs": [
         "Background",
-        "Premult"
+        "LightWrap"
       ],
       "params": {},
       "position": [
         150.0,
-        600.0
+        720.0
       ]
     }
   ]

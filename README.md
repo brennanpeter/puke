@@ -20,7 +20,7 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   EXR-style data and display windows.
 - **Nodes**: Read, Write, Constant, Grade, Merge, Transform, CornerPin, STMap, LensDistortion, Crop,
   Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Keyer,
-  Despill, AddGrain, Denoise, TimeOffset, FrameHold, FrameBlend, TimeBlur, Retime, Tracker,
+  Despill, Erode, LightWrap, AddGrain, Denoise, TimeOffset, FrameHold, FrameBlend, TimeBlur, Retime, Tracker,
   PlanarTracker, MotionVectors (optical flow), VectorWarp, VectorBlur, Camera, Card, Backdrop,
   HDRMerge, Stitch360.
 - **3D from Blender**: track and solve the camera in Blender, export it
