@@ -28,10 +28,19 @@ namespace OIIO = OIIO_NAMESPACE;
 // under motion blur (it has its own), and blending frames is for a retime.
 int wholeFrame(double frame) { return static_cast<int>(std::floor(frame + 0.5)); }
 
+// One part (OIIO's subimage) of a file whose channels it reads.
+struct Part {
+    int subimage = 0;
+    int channels = 0;
+    int tileWidth = 0, tileHeight = 0;  // 0: scanlines
+};
+
 struct OpenedFile {
     std::unique_ptr<OIIO::ImageInput> in;
+    // The first part's spec, with every read part's channels (in order).
     OIIO::ImageSpec spec;
     std::string path;
+    std::vector<Part> parts;
     // The file's size and time when opened, so a changed file isn't reused.
     bool stamped = false;
     std::uintmax_t size = 0;
@@ -85,10 +94,26 @@ private:
     static OpenedFile open(const std::string& nodeName, const std::string& path) {
         auto in = OIIO::ImageInput::open(path);
         if (!in) throw Error(nodeName + ": cannot open '" + path + "': " + OIIO::geterror());
-        OpenedFile f{std::move(in), {}, path};
+        OpenedFile f{std::move(in), {}, path, {}};
         f.spec = f.in->spec();
         if (f.spec.deep) throw Error(nodeName + ": deep images are not supported yet: " + path);
         if (f.spec.depth > 1) throw Error(nodeName + ": volume images are not supported: " + path);
+        f.parts.push_back({0, f.spec.nchannels, f.spec.tile_width, f.spec.tile_height});
+        // Multi-part EXRs (Blender 5 writes each render pass as a part):
+        // the parts the same size as the first are read as one image, their
+        // channels after the first part's.
+        for (int i = 1;; ++i) {
+            const OIIO::ImageSpec part = f.in->spec(i, 0);
+            if (part.undefined()) break;
+            if (part.deep || part.depth > 1 || part.x != f.spec.x || part.y != f.spec.y ||
+                part.width != f.spec.width || part.height != f.spec.height || part.full_x != f.spec.full_x ||
+                part.full_y != f.spec.full_y || part.full_width != f.spec.full_width ||
+                part.full_height != f.spec.full_height)
+                continue;
+            f.parts.push_back({i, part.nchannels, part.tile_width, part.tile_height});
+            for (const auto& c : part.channelnames) f.spec.channelnames.push_back(c);
+            f.spec.nchannels += part.nchannels;
+        }
         return f;
     }
 
@@ -266,32 +291,48 @@ Image ReadNode::readRegion(const RenderContext& ctx, const Box& region) const {
     // Files hold whole rows (or whole rows of tiles), so read the rows of
     // the file's data window that the region covers, then keep its columns.
     // When the region spans the data window's width, read straight into it.
+    // A multi-part file is read a part at a time, each into its channels.
     const Box& dw = fi.dataWindow;
-    bool ok;
-    if (f.spec.tile_width == 0 && region.x0 <= dw.x0 && region.x1 >= dw.x1) {
-        ok = f.in->read_scanlines(0, 0, want.y0, want.y1, 0, 0, nch, OIIO::TypeDesc::FLOAT, out.pixel(dw.x0, want.y0),
-                                  OIIO::AutoStride, static_cast<OIIO::stride_t>(out.rowStride() * sizeof(float)));
-    } else {
-        // Tiled files: the rows of tiles covering the wanted rows (tiles
-        // start at the data window's corner; the last may be cut short).
-        Box rows{dw.x0, want.y0, dw.x1, want.y1};
-        if (const int th = f.spec.tile_height; f.spec.tile_width > 0 && th > 0) {
-            rows.y0 = dw.y0 + (want.y0 - dw.y0) / th * th;
-            rows.y1 = std::min(dw.y1, dw.y0 + (want.y1 - dw.y0 + th - 1) / th * th);
-        }
-        std::vector<float> buf(static_cast<std::size_t>(rows.area()) * nch);
-        ok = f.spec.tile_width > 0
-                 ? f.in->read_tiles(0, 0, rows.x0, rows.x1, rows.y0, rows.y1, 0, 1, 0, nch, OIIO::TypeDesc::FLOAT,
-                                    buf.data())
-                 : f.in->read_scanlines(0, 0, rows.y0, rows.y1, 0, 0, nch, OIIO::TypeDesc::FLOAT, buf.data());
-        if (ok) {
-            const std::size_t copyBytes = static_cast<std::size_t>(want.width()) * nch * sizeof(float);
-            for (int y = want.y0; y < want.y1; ++y) {
-                const float* src =
-                    buf.data() + (static_cast<std::size_t>(y - rows.y0) * rows.width() + (want.x0 - rows.x0)) * nch;
-                std::memcpy(out.pixel(want.x0, y), src, copyBytes);
+    const int outChannels = out.numChannels();
+    bool ok = true;
+    int first = 0;  // the part's first channel in `out`
+    for (const Part& part : f.parts) {
+        const int pn = part.channels;
+        if (part.tileWidth == 0 && region.x0 <= dw.x0 && region.x1 >= dw.x1) {
+            ok = f.in->read_scanlines(part.subimage, 0, want.y0, want.y1, 0, 0, pn, OIIO::TypeDesc::FLOAT,
+                                      out.pixel(dw.x0, want.y0) + first,
+                                      static_cast<OIIO::stride_t>(outChannels * sizeof(float)),
+                                      static_cast<OIIO::stride_t>(out.rowStride() * sizeof(float)));
+        } else {
+            // Tiled files: the rows of tiles covering the wanted rows (tiles
+            // start at the data window's corner; the last may be cut short).
+            Box rows{dw.x0, want.y0, dw.x1, want.y1};
+            if (const int th = part.tileHeight; part.tileWidth > 0 && th > 0) {
+                rows.y0 = dw.y0 + (want.y0 - dw.y0) / th * th;
+                rows.y1 = std::min(dw.y1, dw.y0 + (want.y1 - dw.y0 + th - 1) / th * th);
+            }
+            std::vector<float> buf(static_cast<std::size_t>(rows.area()) * pn);
+            ok = part.tileWidth > 0
+                     ? f.in->read_tiles(part.subimage, 0, rows.x0, rows.x1, rows.y0, rows.y1, 0, 1, 0, pn,
+                                        OIIO::TypeDesc::FLOAT, buf.data())
+                     : f.in->read_scanlines(part.subimage, 0, rows.y0, rows.y1, 0, 0, pn, OIIO::TypeDesc::FLOAT,
+                                            buf.data());
+            if (ok) {
+                for (int y = want.y0; y < want.y1; ++y) {
+                    const float* src =
+                        buf.data() + (static_cast<std::size_t>(y - rows.y0) * rows.width() + (want.x0 - rows.x0)) * pn;
+                    if (pn == outChannels) {
+                        std::memcpy(out.pixel(want.x0, y), src, static_cast<std::size_t>(want.width()) * pn * sizeof(float));
+                        continue;
+                    }
+                    float* dst = out.pixel(want.x0, y) + first;
+                    for (int x = 0; x < want.width(); ++x, src += pn, dst += outChannels)
+                        std::memcpy(dst, src, static_cast<std::size_t>(pn) * sizeof(float));
+                }
             }
         }
+        if (!ok) break;
+        first += pn;
     }
     if (!ok) throw Error(name() + ": failed reading '" + path + "': " + f.in->geterror());
     const OIIO::ImageSpec spec = f.spec;

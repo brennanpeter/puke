@@ -22,8 +22,21 @@ import bpy
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, "tools", "blender"))
-import puke_set_extension  # noqa: E402
+
+
+def load_addon():
+    """tools/blender/puke_set_extension.py, under a name of its own, so it
+    doesn't clash with the add-on if that's installed too."""
+    import importlib.util
+
+    path = os.path.join(ROOT, "tools", "blender", "puke_set_extension.py")
+    spec = importlib.util.spec_from_file_location("puke_set_extension_for_recipe", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+puke_set_extension = load_addon()
 
 PLATE = os.path.join(ROOT, "recipes", "footage", "04_4a", "04_4a_#####.exr")
 FIRST, LAST = 200, 223
@@ -43,7 +56,7 @@ def in_collection(obj, collection):
 
 def material(name, color, roughness, metallic=0.0):
     mat = bpy.data.materials.new(name)
-    mat.use_nodes = True
+    puke_set_extension.use_nodes(mat)
     bsdf = mat.node_tree.nodes["Principled BSDF"]
     bsdf.inputs["Base Color"].default_value = (*color, 1)
     bsdf.inputs["Roughness"].default_value = roughness
@@ -115,7 +128,7 @@ def build(scene):
     key.data.color = (1.0, 0.78, 0.55)
     key.rotation_euler = (math.radians(68), 0, math.radians(-60))
     world = bpy.data.worlds.new("Room")
-    world.use_nodes = True
+    puke_set_extension.use_nodes(world)
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.09, 0.06, 0.04, 1)
     scene.world = world
 

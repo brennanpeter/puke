@@ -30,6 +30,10 @@ bool isImageFile(const std::string& path);
 // config's scene_linear role; see ColorConfig). Only R, G and B are
 // converted; other channels (alpha, depth, render passes) are as stored.
 //
+// Multi-part EXRs (Blender 5 writes each render pass as a part) read as
+// one image: the parts with the same data window as the first, their
+// channels one after another.
+//
 // Blender's multilayer EXRs ("ViewLayer.Combined.R", "ViewLayer.Shadow
 // Catcher.R", ...) read with the Combined pass as R, G, B and A, and the
 // other passes without the view layer's name ("Shadow Catcher.R") when

@@ -362,13 +362,13 @@ shadows and bounce on the set), and puke multiplies the plate by it.
   camera; multilayer EXR output with the Shadow Catcher pass), the "Set
   extension with Blender" recipe (CG on the desk in 04_4a, made by a
   script in its folder), and Read taking Blender's multilayer EXRs
-  (Combined as RGBA, other passes by name).
+  (Combined as RGBA, other passes by name; Blender 5's multi-part ones
+  too). Tried in Blender 4.1 and 5.2.
 - Next, in order: Reads reloading when their files change, so a render
   from Blender updates the comp; VectorBlur reading Blender's Vector
   pass; perhaps merging a 360 camera's bracketed exposures into an HDRI.
 - Later: Compify-style de-lighting (the plate divided by the set's baked
-  light) for CG that changes the set's light a lot; the add-on is only
-  tried in Blender 4.1 so far.
+  light) for CG that changes the set's light a lot.
 
 ### Also, smaller
 - Cancelling `puke_render` and Python renders; built-in nodes checking
