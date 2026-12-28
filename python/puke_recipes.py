@@ -9,28 +9,55 @@ Each recipe is a folder in recipes/ with:
 - example.puke: a working comp on the recipe's footage.
 
 The footage is frames of Tears of Steel (CC-BY, Blender Foundation),
-downloaded into recipes/footage/ by recipes/get_footage.py.
+downloaded by get_footage() (recipes/get_footage.py, or puke-get-footage
+where puke is installed). In the source tree it goes into
+recipes/footage/; installed, the recipe book may not be writable (and
+footage in site-packages would go with every upgrade), so it goes into a
+folder of the user's own, WORK_DIR, with copies of the example comps next
+to it, which read it by the same relative paths.
 """
 
 from __future__ import annotations
 
+import argparse
 import math
+import os
 import re
+import shutil
+import sys
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+_HERE = Path(__file__).resolve().parent
+_SOURCE_RECIPES = _HERE.parent / "recipes"
+
+
 def _recipes_dir() -> Path:
-    """recipes/ in the source tree, or share/puke/recipes where puke is
-    installed (this file in <prefix>/lib/puke/python)."""
-    here = Path(__file__).resolve().parent
-    for candidate in (here.parent / "recipes", here.parents[2] / "share" / "puke" / "recipes"):
+    """recipes/ in the source tree; share/puke/recipes where puke is
+    installed (this file in <prefix>/lib/puke/python); puke_recipe_book
+    next to this file, installed by pip."""
+    for candidate in (_SOURCE_RECIPES, _HERE.parents[2] / "share" / "puke" / "recipes", _HERE / "puke_recipe_book"):
         if candidate.is_dir():
             return candidate
-    return here.parent / "recipes"
+    return _SOURCE_RECIPES
 
 
-RECIPES_DIR = _recipes_dir()
-FOOTAGE_DIR = RECIPES_DIR / "footage"
+def _work_dir() -> Path:
+    """Where footage goes, with the example comps that read it: the recipe
+    book itself in the source tree; otherwise $PUKE_RECIPES_HOME, or
+    puke/recipes in the user's data folder ($XDG_DATA_HOME, ~/.local/share)."""
+    if RECIPES_DIR == _SOURCE_RECIPES:
+        return RECIPES_DIR
+    if os.environ.get("PUKE_RECIPES_HOME"):
+        return Path(os.environ["PUKE_RECIPES_HOME"]).expanduser()
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return data / "puke" / "recipes"
+
+
+RECIPES_DIR = _recipes_dir()  # where the recipes are read from
+WORK_DIR = _work_dir()  # where footage is downloaded, next to the example comps that read it
+FOOTAGE_DIR = WORK_DIR / "footage"
 
 FRONT_MATTER = ("title", "summary", "nodes", "footage")
 SECTIONS = ("What it is", "The graph", "Step by step", "Common mistakes", "Checking it")
@@ -83,7 +110,10 @@ class Recipe:
 
     @property
     def example(self) -> Path:
-        return self.folder / "example.puke"
+        """The example comp to open: the copy next to the footage, once
+        get_footage() has made one, else the recipe book's own."""
+        copy = WORK_DIR / self.name / "example.puke"
+        return copy if copy.is_file() else self.folder / "example.puke"
 
 
 def parse_expect(text: str) -> tuple[float, float]:
@@ -168,3 +198,69 @@ def load_all(root: Path = RECIPES_DIR) -> list[Recipe]:
     if not root.is_dir():
         return []
     return [load(d) for d in sorted(root.iterdir()) if (d / "recipe.md").is_file()]
+
+
+# ---------------------------------------------------------------- footage
+
+FOOTAGE_URL = "https://media.xiph.org/tearsofsteel/tearsofsteel-footage-exr/{shot}/linear_hd/{file}"
+
+
+def footage_command(name: str = "") -> str:
+    """How to download a recipe's footage, as a command to run."""
+    if RECIPES_DIR == _SOURCE_RECIPES:
+        return f"python3 {RECIPES_DIR / 'get_footage.py'} {name}".rstrip()
+    return f"puke-get-footage {name}".rstrip()
+
+
+def get_footage(names: list[str] | None = None, source: Path | None = None, log=print) -> None:
+    """Downloads the recipes' footage (all of them, or those named) into
+    FOOTAGE_DIR, skipping frames already there; `source` copies shot folders
+    from a folder instead. Outside the source tree, the recipes' folders
+    are copied next to it too (replacing earlier copies), so their example
+    comps find it."""
+    recipes = load_all()
+    if names:
+        unknown = set(names) - {r.name for r in recipes}
+        if unknown:
+            raise ValueError(f"no such recipe: {', '.join(sorted(unknown))}")
+        recipes = [r for r in recipes if r.name in names]
+
+    wanted = sorted({p for r in recipes for p in r.footage.files()})
+    missing = [p for p in wanted if not p.is_file()]
+    log(f"{len(wanted)} frames needed, {len(missing)} to get, into {FOOTAGE_DIR}")
+    for i, path in enumerate(missing, 1):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(path.name + ".part")
+        if source:
+            src = source / path.parent.name / path.name
+            log(f"[{i}/{len(missing)}] copying {src}")
+            shutil.copyfile(src, part)
+        else:
+            url = FOOTAGE_URL.format(shot=path.parent.name, file=path.name)
+            log(f"[{i}/{len(missing)}] {url}")
+            with urllib.request.urlopen(url) as response, open(part, "wb") as out:
+                shutil.copyfileobj(response, out)
+        part.replace(path)  # only whole frames get the real name
+
+    if WORK_DIR != RECIPES_DIR:
+        for r in recipes:
+            shutil.copytree(r.folder, WORK_DIR / r.name, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        log(f"example comps: {WORK_DIR}/<recipe>/example.puke")
+
+
+def footage_main(argv: list[str] | None = None) -> None:
+    """puke-get-footage (and recipes/get_footage.py)."""
+    ap = argparse.ArgumentParser(
+        prog="puke-get-footage",
+        description="Downloads the footage the recipe book's example comps use: frames of Tears of Steel, "
+                    "(CC) Blender Foundation | mango.blender.org. Frames already there are skipped.")
+    ap.add_argument("recipes", nargs="*", help="recipe names (default: all)")
+    ap.add_argument("--from", dest="source", type=Path, help="a folder of shot folders (08_4a/...) to copy from")
+    args = ap.parse_args(argv)
+    try:
+        get_footage(args.recipes, args.source)
+    except ValueError as e:
+        ap.error(str(e))
+    except OSError as e:
+        sys.exit(f"puke-get-footage: {e}")

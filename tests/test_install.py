@@ -75,10 +75,33 @@ print("ok")
         r = run([prefix / "bin/puke_render", "shot.puke"], cwd=work)
         check(r.returncode == 0 and (work / "out.exr").is_file(), f"puke_render on a project: {r.stderr}")
 
-        # get_footage.py finds the recipe reader installed (asking for
-        # nothing it doesn't have: --from an empty folder, no recipes).
+        # get_footage.py finds the recipe reader installed, and puts footage
+        # in the user's data folder (the installed recipe book may not be
+        # writable), with a copy of the example comp that reads it. Copied
+        # from the source tree's footage, where it's downloaded.
         r = run([sys.executable, prefix / "share/puke/recipes/get_footage.py", "--help"], cwd=work)
         check(r.returncode == 0 and "footage" in r.stdout, f"get_footage.py --help: {r.stderr}")
+        footage = Path(__file__).resolve().parent.parent / "recipes" / "footage"
+        if (footage / "08_4a" / "08_4a_00223.exr").is_file():
+            data = Path(tmp) / "data"
+            r = run([sys.executable, prefix / "share/puke/recipes/get_footage.py", "green-screen-key", "--from", footage],
+                    cwd=work, env=dict(env, XDG_DATA_HOME=str(data)))
+            home = data / "puke" / "recipes"
+            check(r.returncode == 0 and (home / "footage/08_4a/08_4a_00200.exr").is_file(), f"footage copied: {r.stderr}")
+            check((home / "green-screen-key/example.puke").is_file(), "the example comp copied next to it")
+            script = f"""
+import puke, puke_recipes
+r = [r for r in puke_recipes.load_all() if r.name == "green-screen-key"][0]
+assert r.footage.present() and r.example == puke_recipes.Path({str(home / "green-screen-key/example.puke")!r}), r.example
+g = puke.Graph.load(str(r.example))
+img = puke.Engine().render(g["Plate"], frame=200, region=puke.Box(100, 100, 101, 101))
+assert img.pixel(100, 100)[1] > 0.1
+print("ok")
+"""
+            r = run([sys.executable, "-c", script], cwd=work, env=dict(env, XDG_DATA_HOME=str(data)))
+            check(r.stdout.strip() == "ok", f"the copied example comp reads the footage: {r.stdout}{r.stderr}")
+        else:
+            print("skipped the footage: none downloaded (recipes/get_footage.py green-screen-key)")
 
         # The MCP server starts and answers (needs the MCP SDK).
         try:

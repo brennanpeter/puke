@@ -145,7 +145,7 @@ rest of the system (any prefix works; `/usr/local` needs `sudo`):
 | --- | --- |
 | `bin/` | `puke_gui`, `puke_render`, and `puke-mcp` (the MCP server) |
 | `lib/puke/python/` | the Python module, the MCP server and the recipe reader |
-| `share/puke/recipes/` | the recipe book; `get_footage.py` there downloads its footage next to it |
+| `share/puke/recipes/` | the recipe book (`get_footage.py` there downloads its footage into `~/.local/share/puke/recipes`, with copies of the example comps) |
 | `share/puke/blender/` | the Blender add-ons |
 | `share/applications/`, `share/icons/` | puke_gui's menu entry and icon |
 
@@ -174,8 +174,32 @@ run, without installing anything:
 It runs on Linux systems with a C library as new as the one it was
 built on or newer, so build it on the oldest system it's for (22.04
 covers 22.04 and later). It doesn't need libfuse2. It has no Python
-module or MCP server (those are tied to a Python version); the recipe
-book and Blender add-ons are in the source tree.
+module or MCP server (those are tied to a Python version: pip installs
+them); the recipe book and Blender add-ons are in the source tree.
+
+### With pip: the Python module, MCP server and recipe book
+
+```sh
+pip install .                  # on Ubuntu 22.04: CMAKE_PREFIX_PATH=$HOME/.local/ocio-2.1 pip install .
+```
+
+builds and installs puke's Python side (`pyproject.toml`; it needs the
+libraries above, but not Qt): `import puke`, `puke-mcp` (the MCP server,
+with the MCP SDK it needs) and the recipe book, with `puke-get-footage`
+to download its footage into `~/.local/share/puke/recipes`, next to
+copies of the example comps that read it.
+
+```sh
+packaging/wheel.sh             # CMAKE_ARGS=-DCMAKE_PREFIX_PATH=... as for the AppImage
+```
+
+builds a wheel with the libraries inside it, in `build-wheel/dist/`,
+which pip installs on machines without them (as new as this one or
+newer, for the same Python version):
+`pip install puke_vfx-0.1.0-cp310-cp310-manylinux_2_35_x86_64.whl`.
+It's about 110 MB, too big for PyPI without asking for a bigger limit,
+and most of it is libraries Ubuntu's OpenImageIO and OpenCV bring along
+that puke doesn't use; OpenImageIO built for puke would be much smaller.
 
 ## Using it
 
@@ -289,7 +313,8 @@ builds effects the tested way and checks the result against the
 recipe's numbers.
 
 It needs the MCP Python SDK (`pip install mcp`; versions 1.x and 2.x both
-work). Then, for Claude Code, with puke installed:
+work; installing puke with pip brings it). Then, for Claude Code, with
+puke installed (by CMake or pip):
 
 ```sh
 claude mcp add puke -- puke-mcp --root ~/shots

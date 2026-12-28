@@ -25,7 +25,7 @@ work=$(mkdir -p "${1:-$src/build-appimage}" && cd "${1:-$src/build-appimage}" &&
 # module: it's tied to one Python version (pip installs it instead).
 # shellcheck disable=SC2086
 cmake -S "$src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
-    -DPUKE_PYTHON=OFF ${CMAKE_ARGS:-}
+    -DPUKE_PYTHON=OFF -DPUKE_TESTS=OFF ${CMAKE_ARGS:-}
 cmake --build "$work/build"
 rm -rf "$work/AppDir"
 DESTDIR="$work/AppDir" cmake --install "$work/build"

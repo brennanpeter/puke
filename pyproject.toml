@@ -1,0 +1,55 @@
+# The Python side of puke, for pip: the module (import puke), the MCP
+# server (puke-mcp) and the recipe book (puke-get-footage downloads its
+# footage). Built from source with CMake, which needs puke's libraries
+# installed (see README.md, Building):
+#
+#     pip install .
+#     CMAKE_PREFIX_PATH=$HOME/.local/ocio-2.1 pip install .    # Ubuntu 22.04
+#
+# packaging/wheel.sh builds a wheel with the libraries inside, to install
+# on machines without them.
+
+[build-system]
+requires = ["scikit-build-core>=0.8", "pybind11>=2.6"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "puke-vfx"
+dynamic = ["version"]
+description = "puke, a node-based VFX compositor: its Python module, MCP server for AI assistants, and recipe book"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Peter Brennan" }]
+requires-python = ">=3.10"
+dependencies = ["mcp>=1.2"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C++",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Multimedia :: Video",
+]
+
+[project.urls]
+Homepage = "https://github.com/brennanpeter/puke"
+
+[project.scripts]
+puke-mcp = "puke_mcp:main"
+puke-get-footage = "puke_recipes:footage_main"
+
+[tool.scikit-build]
+minimum-version = "0.8"
+cmake.version = ">=3.20"
+cmake.build-type = "Release"
+wheel.packages = []  # CMake installs everything (CMakeLists.txt, "if(SKBUILD)")
+sdist.exclude = ["build*/", "recipes/footage/", "test_gui_tmp/", "**/__pycache__/"]
+
+[tool.scikit-build.cmake.define]
+PUKE_GUI = "OFF"
+PUKE_TESTS = "OFF"
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "CMakeLists.txt"
+regex = 'project\(puke VERSION (?P<value>[0-9.]+)'

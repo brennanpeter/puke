@@ -89,6 +89,8 @@ def test_parsing():
 def main():
     test_parsing()
     recipes = puke_recipes.load_all()
+    # In the source tree, footage goes into the recipe book itself.
+    check(puke_recipes.WORK_DIR == puke_recipes.RECIPES_DIR, f"footage goes into {puke_recipes.RECIPES_DIR}")
     check(recipes, "there are recipes")
     types = set(puke.node_types())
     engine = puke.Engine()
