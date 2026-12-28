@@ -319,14 +319,13 @@ Image RetimeNode::compute(const RenderContext& ctx, const Box& region, std::span
             const double cx = x + 0.5, cy = y + 0.5;
             double ax = cx, ay = cy, zx = cx, zy = cy;
             for (int i = 0; i < 3; ++i) {
+                double u, v;
                 if (fwd.usable()) {
-                    const double u = vectors::sampleEdge(*fwd.image, ax, ay, fwd.u);
-                    const double v = vectors::sampleEdge(*fwd.image, ax, ay, fwd.v);
+                    fwd.at(ax, ay, u, v);
                     ax = cx - w * u, ay = cy - w * v;
                 }
                 if (bwd.usable()) {
-                    const double u = vectors::sampleEdge(*bwd.image, zx, zy, bwd.u);
-                    const double v = vectors::sampleEdge(*bwd.image, zx, zy, bwd.v);
+                    bwd.at(zx, zy, u, v);
                     zx = cx - (1 - w) * u, zy = cy - (1 - w) * v;
                 }
             }

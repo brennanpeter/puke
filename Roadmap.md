@@ -345,10 +345,8 @@ In planned order. Items further down are less settled.
   shutter in frames, centred as in Blender; in the Retime recipe, a
   double-speed retime with the blur a 180° shutter would have recorded.
   Optical flow's four steps are done.
-- Later: vector blur that smears a moving thing's edges over what's
-  behind it (each pixel now follows only its own vectors); a shutter
-  that opens on the frame or closes on it, not only centred; reading
-  Blender's Vector pass, so CG renders blur with their exact motion.
+- Later: a shutter that opens on the frame or closes on it, not only
+  centred; VectorBlur taking a depth pass, to know what's in front.
 - Later: MotionVectors working out only the direction asked for
   (VectorWarp uses one, and pays for both); holding paint out where
   something passes in front (occlusion).
@@ -367,8 +365,12 @@ shadows and bounce on the set), and puke multiplies the plate by it.
 - Done (item 2): puke_gui shows a Read's file again when it changes on
   disk (written over, replaced by a rename, or appearing), once it has
   stopped changing for 0.4 s, so a render from Blender updates the comp.
-- Next, in order: VectorBlur reading Blender's Vector pass; perhaps
-  merging a 360 camera's bracketed exposures into an HDRI.
+- Done (item 3): Blender's Vector pass works wherever MotionVectors'
+  vectors do (VectorBlur, VectorWarp, Retime, Denoise), and Set Up for
+  puke turns it on. VectorBlur now smears moving things out past their
+  edges, over what's behind them: on a square moving 40 pixels a frame,
+  it's within 0.03 of Blender's own motion blur along the streak.
+- Next: perhaps merging a 360 camera's bracketed exposures into an HDRI.
 - Later: Compify-style de-lighting (the plate divided by the set's baked
   light) for CG that changes the set's light a lot.
 
@@ -416,9 +418,10 @@ Smaller items already marked in the code:
   region, since things can move in from anywhere in it. Neither knows
   about occlusion (things coming out from behind others), so a retime
   can tear at the edges of moving things.
-- **VectorBlur**: each pixel averages along its own vectors, so a moving
-  thing doesn't smear over a still background behind it, and optical
-  flow's soft edges blur a little of the background with it.
+- **VectorBlur**: with no depth, the faster of two things is taken to be
+  in front, so a slow thing passing in front of a fast one blurs wrong
+  at its edges; optical flow's soft edges blur a little of the
+  background with what moves. Blurs stop at 128 pixels each way.
 
 - **Read**: reads whole rows however narrow the region asked for. Each
   render thread opens a frame's file once (open files are kept and reused

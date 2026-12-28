@@ -10,7 +10,9 @@ multilayer EXR that puke reads with one Read node:
     transparency, hidden where the set is in front of it;
   - Shadow Catcher.R/G/B: how much the CG changes the light on the set, as a
     ratio: 1 where it changes nothing, below 1 in its shadows, above 1 where
-    it bounces or glows light onto the set.
+    it bounces or glows light onto the set;
+  - Vector.X/Y/Z/W: how the CG moves, for VectorBlur in puke (with Blender's
+    motion blur off).
 
 In puke: the plate multiplied by the ratio (the CG's shadows and bounce on
 the real set, keeping the plate's own pixels and grain), then the CG over it.
@@ -22,8 +24,8 @@ What Set Up for puke does:
     surface of the plate, projected through the camera: CG then picks up the
     set's real colors in its reflections and bounce light;
   - shows the plate behind the camera's view, to line the set up with;
-  - sets Cycles, a transparent film, the Shadow Catcher pass, the plate's
-    size and frames, and multilayer EXR output (half float).
+  - sets Cycles, a transparent film, the Shadow Catcher and Vector passes,
+    the plate's size and frames, and multilayer EXR output (half float).
 
 It replaces the set objects' materials. The lighting is yours: match the
 plate's (an HDRI of the location in the World, lights where the plate's
@@ -130,6 +132,7 @@ def set_output(scene, output):
             layer.cycles.use_pass_shadow_catcher = True
         else:
             layer.use_pass_shadow_catcher = True
+        layer.use_pass_vector = True  # for VectorBlur in puke (Blender leaves it out with motion blur on)
 
 
 def show_plate_in_camera(camera, img, first, last):
