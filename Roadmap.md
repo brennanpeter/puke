@@ -370,8 +370,6 @@ shadows and bounce on the set), and puke multiplies the plate by it.
   puke turns it on. VectorBlur now smears moving things out past their
   edges, over what's behind them: on a square moving 40 pixels a frame,
   it's within 0.03 of Blender's own motion blur along the streak.
-- Later: Compify-style de-lighting (the plate divided by the set's baked
-  light) for CG that changes the set's light a lot.
 - Done (item 4): HDRIs from a 360 camera's brackets. Read decodes camera
   raw files (DNG) as linear light; HDRMerge merges up to 8 exposures,
   measuring how bright each is from the images (so flickering lights and
@@ -385,6 +383,14 @@ shadows and bounce on the set), and puke multiplies the plate by it.
 - Later: lining up the seams by themselves (the back lens's turn is
   parameters, 0 by default; fitting it to the overlap wasn't reliable
   enough); raw vignetting for cameras other than the X3.
+- Done (item 5): Compify-style de-lighting, in the Blender add-on (De-light
+  Set): it renders the set's light alone on every frame (white to the
+  camera, its own colour to bounce light, twice so the bounce is
+  coloured right) and gives the set the plate divided by it. On a test
+  scene with a known answer (a chrome ball, a white ball and a glowing
+  cube on a checked desk), the CG's error against the truth went from
+  0.031 to 0.008 in Blender 4.1 and 5.2. The add-on's Bounce slider is
+  gone: it was a hand-made stand-in for this.
 
 ### Also, smaller
 - Cancelling `puke_render` and Python renders; built-in nodes checking

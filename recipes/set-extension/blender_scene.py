@@ -11,12 +11,13 @@ The shot (Tears of Steel 04_4a) is locked off, so one frame of CG serves the
 whole shot. The scene is what you'd build by hand: a camera lined up with the
 plate, rough geometry of the set (the desk top and the book on it), CG
 standing on the book, and lights matching the plate's. Then
-tools/blender/puke_set_extension.py sets it up for puke.
+tools/blender/puke_set_extension.py sets it up for puke and de-lights the set.
 """
 
 import math
 import os
 import sys
+import tempfile
 
 import bpy
 
@@ -143,9 +144,13 @@ def main():
     scene = bpy.context.scene
     set_col = build(scene)
     puke_set_extension.setup(scene, set_col, PLATE, FIRST, LAST)
+    # De-light the set, from one frame: the camera, set and CG don't move.
+    # Its render of the set's light goes next to the saved scene, or (when
+    # it isn't kept) somewhere temporary.
+    folder = os.path.join(os.path.dirname(os.path.abspath(a["save"])), "puke") if a["save"] else tempfile.mkdtemp()
+    puke_set_extension.delight(scene, set_col, PLATE, FIRST, FIRST, output=os.path.join(folder, "set_light_#####.exr"))
     if a["save"]:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(a["save"]))
-    # One frame: the camera, set and CG don't move.
     scene.frame_set(FIRST)
     scene.render.filepath = os.path.join(HERE, "cg.exr")
     bpy.ops.render.render(write_still=True)
