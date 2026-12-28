@@ -58,6 +58,12 @@ bl_info = {
 MATERIAL = "puke Set"
 
 
+def use_nodes(datablock):
+    """Turns on nodes for a material or world (always on from Blender 5.0)."""
+    if bpy.app.version < (5, 0, 0):
+        datablock.use_nodes = True
+
+
 def plate_image(path, first, last):
     """The plate as an image sequence (path with #### or a frame number in it)."""
     path = bpy.path.abspath(path)
@@ -84,7 +90,7 @@ def show_frames(user, first, last):
 def set_material(img, first, last, bounce):
     """A diffuse surface of the plate, projected through the camera."""
     mat = bpy.data.materials.get(MATERIAL) or bpy.data.materials.new(MATERIAL)
-    mat.use_nodes = True
+    use_nodes(mat)
     nt = mat.node_tree
     nt.nodes.clear()
     coords = nt.nodes.new("ShaderNodeTexCoord")
@@ -113,11 +119,9 @@ def set_output(scene, output):
     r.engine = "CYCLES"
     r.film_transparent = True
     settings = r.image_settings
-    if hasattr(settings, "media_type"):  # Blender 5.0 on
+    if hasattr(settings, "media_type"):  # Blender 5.0 on: choose multilayer first
         settings.media_type = "MULTI_LAYER_IMAGE"
-        settings.file_format = "OPEN_EXR"
-    else:
-        settings.file_format = "OPEN_EXR_MULTILAYER"
+    settings.file_format = "OPEN_EXR_MULTILAYER"
     settings.color_depth = "16"
     settings.exr_codec = "ZIP"
     r.filepath = output

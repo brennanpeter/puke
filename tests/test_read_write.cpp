@@ -308,6 +308,54 @@ static void testBlenderMultilayer() {
         CHECK(std::find(two.begin(), two.end(), c) != two.end());
     (void)img2;
 
+    // Blender 5 writes each pass as a part of a multi-part EXR: parts the
+    // size of the first read as one image (a smaller one is left out).
+    {
+        const std::string path = tmp("blender5.exr");
+        auto spec = [](int w, int h, std::vector<std::string> names, const char* part) {
+            OIIO::ImageSpec sp(w, h, int(names.size()), OIIO::TypeDesc::FLOAT);
+            sp.channelnames = names;
+            sp.full_width = 16, sp.full_height = 12;  // every part has the same frame
+            sp.attribute("oiio:subimagename", part);
+            return sp;
+        };
+        const OIIO::ImageSpec parts[3] = {
+            spec(16, 12, {"ViewLayer.Combined.R", "ViewLayer.Combined.G", "ViewLayer.Combined.B", "ViewLayer.Combined.A"},
+                 "ViewLayer.Combined"),
+            spec(16, 12, {"ViewLayer.Shadow Catcher.R", "ViewLayer.Shadow Catcher.G", "ViewLayer.Shadow Catcher.B"},
+                 "ViewLayer.Shadow Catcher"),
+            spec(8, 6, {"ViewLayer.Small.R"}, "ViewLayer.Small")};
+        auto out = OIIO::ImageOutput::create(path);
+        CHECK(out && out->supports("multiimage"));
+        const bool opened = out->open(path, 3, parts);
+        if (!opened) std::fprintf(stderr, "multi-part open: %s\n", out->geterror().c_str());
+        CHECK(opened);
+        for (int p = 0; p < 3; ++p) {
+            if (p > 0) CHECK(out->open(path, parts[p], OIIO::ImageOutput::AppendSubimage));
+            const int n = parts[p].nchannels;
+            std::vector<float> px(std::size_t(parts[p].width) * parts[p].height * n);
+            for (int y = 0; y < parts[p].height; ++y)
+                for (int x = 0; x < parts[p].width; ++x)
+                    for (int c = 0; c < n; ++c) px[(std::size_t(y) * parts[p].width + x) * n + c] = float(100 * p + 10 * c) + x + 0.01f * y;
+            CHECK(out->write_image(OIIO::TypeDesc::FLOAT, px.data()));
+        }
+        out->close();
+
+        Graph g;
+        auto& read = g.create<ReadNode>("Read1");
+        read.setParam("file", path);
+        read.setParam("colorspace", std::string("scene_linear"));
+        const ImageInfo info = g_engine.info(read, {});
+        CHECK((info.channels == ChannelList{"R", "G", "B", "A", "Shadow Catcher.R", "Shadow Catcher.G",
+                                            "Shadow Catcher.B"}));
+        // The whole width (read straight in) and part of it (read through a buffer).
+        for (const Box box : {Box{0, 0, 16, 12}, Box{3, 2, 9, 7}}) {
+            const Image img = g_engine.render(read, {}, box);
+            CHECK(img.pixel(5, 4)[img.channelIndex("A")] == 30 + 5 + 0.04f);
+            CHECK(img.pixel(5, 4)[img.channelIndex("Shadow Catcher.B")] == 120 + 5 + 0.04f);
+        }
+    }
+
     // Files with plain R, G and B keep their names.
     auto [plain, img3] = channelsOf("plain.exr", {"R", "G", "B", "ViewLayer.Combined.R"});
     CHECK(std::find(plain.begin(), plain.end(), "ViewLayer.Combined.R") != plain.end());

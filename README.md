@@ -174,8 +174,8 @@ CG goes the other way: render it in Blender and comp it in puke.
 filmed set into shadow catchers showing the plate, and sets the render up
 for puke: multilayer EXRs with the CG and a light ratio, its shadows and
 bounce on the set, to multiply the plate by. puke reads Blender's
-multilayer EXRs with the Combined pass as R, G, B and A and the other
-passes by name. The "Set extension with Blender" recipe goes through it.
+multilayer EXRs (and Blender 5's multi-part ones) with the Combined pass
+as R, G, B and A and the other passes by name. The "Set extension with Blender" recipe goes through it.
 
 ### The command line
 
