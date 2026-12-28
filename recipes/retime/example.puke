@@ -98,6 +98,37 @@
         500.0,
         120.0
       ]
+    },
+    {
+      "name": "ShutterBlur",
+      "type": "VectorBlur",
+      "inputs": [
+        "Plate",
+        "Vectors"
+      ],
+      "params": {
+        "shutter": 1.0
+      },
+      "position": [
+        750.0,
+        120.0
+      ]
+    },
+    {
+      "name": "DoubleSpeed",
+      "type": "Retime",
+      "inputs": [
+        "ShutterBlur"
+      ],
+      "params": {
+        "filter": "nearest",
+        "mode": "speed",
+        "speed": 2.0
+      },
+      "position": [
+        750.0,
+        240.0
+      ]
     }
   ]
 }

@@ -1,7 +1,7 @@
 ---
 title: Retime and speed ramp
 summary: Slow a shot down or speed it up, at a constant speed or ramping smoothly from normal speed into slow motion, and choose between holding frames, blending them, or following their motion.
-nodes: Retime, MotionVectors
+nodes: Retime, MotionVectors, VectorBlur
 footage: 01_1a 300-335
 ---
 
@@ -31,8 +31,14 @@ them. Retime makes them one of three ways (`filter`):
   around things coming out from behind others, and on fast, blurry
   movement.
 
-Even motion can't add the motion blur a slower shutter would have had.
-For slow motion that's perfect, shoot at a high frame rate.
+Even motion can't take away the motion blur the camera recorded, which
+looks too long in slow motion. For slow motion that's perfect, shoot at
+a high frame rate.
+
+Fast motion has the opposite problem: each frame keeps the short blur
+of the original shutter, but things now move twice as far between
+frames, so movement strobes. VectorBlur adds the blur a camera would
+have recorded at the new speed, along the motion vectors.
 
 ## The graph
 
@@ -40,7 +46,8 @@ For slow motion that's perfect, shoot at a high frame rate.
 Plate ─┬─► SpeedRamp   (frame mode, keyed: the ramp)
        ├─► HalfSpeed   (speed mode, 0.5: for comparison)
        ├─► Vectors ─┐  (MotionVectors)
-       └────────────┴─► SmoothHalf   (speed 0.5, filter motion)
+       ├────────────┼─► SmoothHalf   (speed 0.5, filter motion)
+       └────────────┴─► ShutterBlur ─► DoubleSpeed   (blur, then speed 2)
 ```
 
 - **Plate** (Read): frames 300 to 335 of the shot.
@@ -57,6 +64,14 @@ Plate ─┬─► SpeedRamp   (frame mode, keyed: the ramp)
   Vectors in its second input. Compare comp frame 301 in both: the
   water's ripples and highlights are doubled in HalfSpeed and crisp in
   SmoothHalf.
+- **ShutterBlur** (VectorBlur, `shutter` 1, with the Vectors in its
+  second input): the plate blurred as if the shutter had been open for a
+  whole frame. At double speed one plate frame is half a comp frame, the
+  usual 180° shutter.
+- **DoubleSpeed** (Retime, `mode` speed, `speed` 2, `filter` nearest):
+  the blurred plate at double speed. Compare comp frame 305 with the
+  Plate's frame 310 (the same moment): the water is streaked along the
+  camera's pan instead of crisp.
 
 ## Step by step
 
@@ -82,7 +97,11 @@ Plate ─┬─► SpeedRamp   (frame mode, keyed: the ramp)
    motion can't follow (smoke, steam); nearest suits sharp, fast action,
    where a double image looks worse than a stutter. You can also key a
    ramp to land on whole frames where the action matters.
-5. **Make the comp's frame range** match the new length (here 300 to
+5. **For fast motion, add blur**: VectorBlur before the Retime, on the
+   plate with its MotionVectors, `shutter` = speed × 0.5 (180° at the new
+   speed: 1 for double speed, 1.5 for triple). Blur before the retime,
+   so the vectors measure the plate's own frames.
+6. **Make the comp's frame range** match the new length (here 300 to
    347: 48 frames from 36 frames of plate).
 
 ## Common mistakes
@@ -100,7 +119,7 @@ Plate ─┬─► SpeedRamp   (frame mode, keyed: the ramp)
   movement, and slowed footage keeps its original motion blur, which
   looks too long at slow speed. Pick footage that suits it, or nearest.
 - **Vectors of the wrong image**: the MotionVectors must be on the same
-  image as Retime's first input, before the retime. Vectors of the
+  image as Retime's (or VectorBlur's) first input, before the retime. Vectors of the
   retimed image measure the wrong frames.
 - **Retiming after other work**: put the Retime early, right after the
   Read, so everything downstream (keys, tracks, rotos) is made on the
@@ -109,7 +128,8 @@ Plate ─┬─► SpeedRamp   (frame mode, keyed: the ramp)
 ## Checking it
 
 Numbers to measure with `pixel_stats` (regions are `x0 y0 x1 y1` in
-pixels). puke's tests check the example comp against them.
+pixels), and `noise` with `measure_grain` (here it measures fine
+detail, not grain). puke's tests check the example comp against them.
 
 | Node | Frame | Region | Channel | Stat | Expect | Why |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -121,6 +141,9 @@ pixels). puke's tests check the example comp against them.
 | SmoothHalf | 301 | 200 300 800 700 | R | max | ≥ 0.8 | Following the motion, the bright points line up and stay bright (0.887): no ghosting |
 | SmoothHalf | 301 | 200 300 800 700 | R | mean | 0.1490 to 0.1499 | Moving the frames doesn't change the overall level: it's between the two frames' 0.1516 and 0.1473 |
 | SmoothHalf | 302 | 200 300 800 700 | R | max | 0.983 to 0.984 | On a whole frame it's that frame, like HalfSpeed |
+| DoubleSpeed | 305 | 200 300 800 700 | R | max | ≤ 0.7 | The plate's frame 310, blurred: its brightest highlight (0.906) is smeared out (0.605) |
+| DoubleSpeed | 305 | 200 300 800 700 | R | noise | ≤ 0.026 | Fine detail smoothed along the motion (0.0227; 0.0309 in the plate) |
+| DoubleSpeed | 305 | 200 300 800 700 | R | mean | 0.106 to 0.108 | Without changing the overall level (the plate's 0.1069) |
 
 By eye: play SpeedRamp at full speed. The boat should glide into slow
 motion without a jolt where the speed starts to change.

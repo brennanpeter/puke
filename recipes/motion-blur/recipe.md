@@ -118,3 +118,8 @@ not copies.
 - **Speed**: rendering the element many times is slow for heavy
   graphs; keep TimeBlur's input small (crop it), or use fewer samples
   while working and more for the final render.
+- **Things you can't render between frames**: footage, or a CG render
+  made without motion blur, has only whole frames, so TimeBlur can't
+  blur it. Use VectorBlur with a MotionVectors of it instead (see "Retime
+  and speed ramp"); it's faster, but less exact round the edges of
+  moving things.
