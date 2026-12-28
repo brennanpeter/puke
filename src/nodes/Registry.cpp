@@ -29,6 +29,7 @@
 #include "puke/nodes/TransformNode.h"
 #include "puke/nodes/VectorBlurNode.h"
 #include "puke/nodes/VectorWarpNode.h"
+#include "puke/nodes/EdgeNodes.h"
 #include "puke/nodes/PanoramaNodes.h"
 #include "puke/nodes/WriteNode.h"
 #include "puke/ofx/OfxHost.h"
@@ -57,6 +58,7 @@ const std::map<std::string, Factory>& registry() {
         {"Crop", make<CropNode>()},
         {"Denoise", make<DenoiseNode>()},
         {"Despill", make<DespillNode>()},
+        {"Erode", make<ErodeNode>()},
         {"FrameBlend", make<FrameBlendNode>()},
         {"TimeBlur", make<TimeBlurNode>()},
         {"Retime", make<RetimeNode>()},
@@ -65,6 +67,7 @@ const std::map<std::string, Factory>& registry() {
         {"HDRMerge", make<HDRMergeNode>()},
         {"Keyer", make<KeyerNode>()},
         {"LensDistortion", make<LensDistortionNode>()},
+        {"LightWrap", make<LightWrapNode>()},
         {"Merge", make<MergeNode>()},
         {"MotionVectors", make<MotionVectorsNode>()},
         {"PlanarTracker", make<PlanarTrackerNode>()},

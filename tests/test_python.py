@@ -59,7 +59,7 @@ class TempDirTest(unittest.TestCase):
 class GraphTests(unittest.TestCase):
     def test_node_types(self):
         types = puke.node_types()
-        builtin = ["AddGrain", "Backdrop", "Blur", "Camera", "Card", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "FrameBlend", "FrameHold", "Grade", "HDRMerge", "Keyer", "LensDistortion", "Merge", "MotionVectors", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "STMap", "Shuffle", "Stitch360", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "VectorBlur", "VectorWarp", "Write"]
+        builtin = ["AddGrain", "Backdrop", "Blur", "Camera", "Card", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "Erode", "FrameBlend", "FrameHold", "Grade", "HDRMerge", "Keyer", "LensDistortion", "LightWrap", "Merge", "MotionVectors", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "STMap", "Shuffle", "Stitch360", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "VectorBlur", "VectorWarp", "Write"]
         self.assertEqual(types[:len(builtin)], builtin)
         self.assertTrue(all(t.startswith("ofx:") for t in types[len(builtin):]))
 

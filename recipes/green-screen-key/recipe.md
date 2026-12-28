@@ -1,7 +1,7 @@
 ---
 title: Green screen key and despill
 summary: Take an actor off a green screen and put them over a new background, keeping the fine detail in their hair and losing the green spill on them.
-nodes: Keyer, Roto, Merge, Despill, Shuffle, Premult, Constant
+nodes: Keyer, Roto, Merge, Despill, Shuffle, Premult, LightWrap, Constant
 footage: 08_4a 200-223
 ---
 
@@ -31,7 +31,9 @@ Plate ─┬─► Key ───────────► Matte (A)
                           │
                        Premult
                           │
-          Background ──► Comp (B)    Premult ──► Comp (A)
+          Background ──► LightWrap (bg)
+                          │
+          Background ──► Comp (B)    LightWrap ──► Comp (A)
 ```
 
 - **Plate** (Read): the green screen footage.
@@ -53,6 +55,11 @@ Plate ─┬─► Key ───────────► Matte (A)
   through the soft edges.
 - **Background** (Constant): a stand-in for the new background: a flat
   mid gray shows both dark and bright fringes. Use your background plate.
+- **LightWrap** (LightWrap, `size` 30): the background's light spilling
+  over the actor's edges, as it would round anything really standing in
+  front of it: the background blurred, kept just inside the matte's
+  edge, and added to the actor. Without it a key looks cut out and
+  pasted on, most of all over a bright background.
 - **Comp** (Merge, `over`): the actor (A) over the background (B).
 
 ## Step by step
@@ -72,6 +79,9 @@ Plate ─┬─► Key ───────────► Matte (A)
    - Holes in the actor: lower `clip_white`, or raise `gain` a little.
      Check the darkest and most saturated parts of the costume.
    - Noisy edges: `softness` 1 or 2 pixels.
+   - A dark or green line all round the actor, that despill doesn't
+     fix: an **Erode** on the matte, `size` 0.5 to 1 pixel, before it's
+     copied into alpha. No more: it eats the hair too.
 4. **Draw the garbage matte** around the actor and everything that
    should stay, with room to spare (they move), and feather it. Step
    through the clip to check it still covers them. Merge it with the key
@@ -80,9 +90,13 @@ Plate ─┬─► Key ───────────► Matte (A)
    to start. If skin or yellows go gray or magenta, try `max`, which
    removes less.
 6. **Combine**: Shuffle the despilled plate (input 1) with the matte
-   (input 2), alpha from `2:A`, then Premult, then Merge over the
-   background.
-7. **Check the edges** over the real background, up close, at 100%:
+   (input 2), alpha from `2:A`, then Premult.
+7. **Light wrap**: LightWrap with the premultiplied actor as `fg` and
+   the background as `bg`, then Merge it over the background. Start
+   with `size` around 30 (wider for a soft, bright background, narrower
+   for a sharp one) and `intensity` 1, and judge it over the real
+   background: the edges should take its color without glowing.
+8. **Check the edges** over the real background, up close, at 100%:
    hair, hands, and anything moving fast.
 
 ## Common mistakes
@@ -95,6 +109,12 @@ Plate ─┬─► Key ───────────► Matte (A)
 - **Forgetting to premultiply**: a gray or green line around the actor.
 - **A tight garbage matte**: the actor walks out of it a few frames
   later. Make it loose; the Keyer handles the edge.
+- **Too much light wrap**: a halo all round the actor, brighter than
+  the background behind it. It should only tint the edge; lower
+  `intensity` or `size`.
+- **Eroding the whole matte to hide a fringe**: the hair and motion blur
+  go with it. Fix the fringe with despill or the screen color first, and
+  erode by no more than a pixel.
 - **Picking the screen color in a hot spot**: the rest of the screen
   keys gray.
 - **Keying props that are meant to be replaced.** Here the green box is
@@ -115,6 +135,8 @@ pixels). puke's tests check the example comp against them.
 | Matte | 223 | 720 800 840 950 | A | min | ≥ 0.98 | The coat is still inside the garbage matte at the end of the clip |
 | Matte | 200 | 800 190 900 210 | A | mean | ≥ 0.7 | The hair is kept, not eaten by the key |
 | Despill | 200 | 100 100 300 200 | G | mean | ≤ 0.09 | Green is down to the average of red and blue |
+| LightWrap | 200 | 676 650 686 750 | B | mean | ≥ 0.009 | The coat's left edge takes the background's blue (0.004 without the wrap) |
+| LightWrap | 200 | 760 500 860 600 | B | mean | 0.0300 to 0.0316 | Deep inside the jacket, nothing is added |
 | Comp | 200 | 100 100 300 200 | G | mean | 0.129 to 0.131 | Where the screen was, the background shows untouched |
 
 By eye: zoom in on the hair over the background. Fine strands should
@@ -122,9 +144,6 @@ fade out, without a green or dark outline.
 
 ## Going further
 
-- **Light wrap**: blur the background, keep it only just inside the
-  actor's edge, and add it on top, so the background's light bleeds
-  onto the actor.
 - **Match the color**: a Grade on the despilled plate, so the actor's
   blacks and overall tint sit in the background's light.
 - **Grain**: a soft edge mixes plate grain with a clean background; the
@@ -132,4 +151,5 @@ fade out, without a green or dark outline.
   "Denoise and regrain").
 - **Core and edge mattes**: for a difficult screen, key twice: a hard
   key for the solid middle, a gentle one for the edges, combined with
-  Merge `max`.
+  Merge `max`. Erode the hard key by a few pixels first, so only the
+  gentle key decides the edge.

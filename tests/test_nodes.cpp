@@ -539,7 +539,7 @@ static void testConstant() {
 
 static void testRegistry() {
     // Built-in types first, then any OFX plugins installed on this machine.
-    const std::vector<std::string> builtin{"AddGrain", "Backdrop", "Blur", "Camera", "Card", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "FrameBlend", "FrameHold", "Grade", "HDRMerge", "Keyer", "LensDistortion", "Merge", "MotionVectors", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "STMap", "Shuffle", "Stitch360", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "VectorBlur", "VectorWarp", "Write"};
+    const std::vector<std::string> builtin{"AddGrain", "Backdrop", "Blur", "Camera", "Card", "ColorSpace", "Constant", "CornerPin", "Crop", "Denoise", "Despill", "Erode", "FrameBlend", "FrameHold", "Grade", "HDRMerge", "Keyer", "LensDistortion", "LightWrap", "Merge", "MotionVectors", "PlanarTracker", "Premult", "Read", "Reformat", "Retime", "Roto", "STMap", "Shuffle", "Stitch360", "TimeBlur", "TimeOffset", "Tracker", "Transform", "Unpremult", "VectorBlur", "VectorWarp", "Write"};
     const auto all = nodeTypes();
     CHECK(all.size() >= builtin.size() && std::equal(builtin.begin(), builtin.end(), all.begin()));
     for (std::size_t i = builtin.size(); i < all.size(); ++i) CHECK(all[i].rfind("ofx:", 0) == 0);
@@ -550,7 +550,7 @@ static void testRegistry() {
         CHECK(n.typeName() == t);
         CHECK(g.find(t + "1") == &n);
     }
-    CHECK_THROWS(createNode("Defocus", "Defocus1"), "unknown node type 'Defocus' (built-in types: AddGrain, Backdrop, Blur, Camera, Card, ColorSpace, Constant, CornerPin, Crop, Denoise, Despill, FrameBlend, FrameHold, Grade");
+    CHECK_THROWS(createNode("Defocus", "Defocus1"), "unknown node type 'Defocus' (built-in types: AddGrain, Backdrop, Blur, Camera, Card, ColorSpace, Constant, CornerPin, Crop, Denoise, Despill, Erode, FrameBlend, FrameHold, Grade");
     CHECK_THROWS(g.add(createNode("Grade", "Grade1")), "a node named 'Grade1' already exists");
     CHECK_THROWS(g.add(nullptr), "cannot add a null node");
     CHECK(g.nodes().size() == types.size());
