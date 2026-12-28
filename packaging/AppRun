@@ -1,0 +1,15 @@
+#!/bin/sh
+# The AppImage's entry point.
+#
+#   puke-x86_64.AppImage [--listen] [project.puke]   puke_gui
+#   puke-x86_64.AppImage render ARGS...              puke_render (see --help)
+#   puke-x86_64.AppImage --version
+here=$(dirname "$(readlink -f "$0")")
+# linuxdeploy's hooks (Qt's plugin path, for one).
+for hook in "$here"/apprun-hooks/*.sh; do
+    [ -f "$hook" ] && . "$hook"
+done
+case "${1:-}" in
+render) shift; exec "$here/usr/bin/puke_render" "$@" ;;
+esac
+exec "$here/usr/bin/puke_gui" "$@"

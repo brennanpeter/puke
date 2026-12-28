@@ -259,9 +259,14 @@ In planned order. Items further down are less settled.
   Python module, the recipe book and Blender add-ons, a desktop entry
   and icon, and `--version` (0.1.0); the `install` test installs into a
   temporary folder and runs it all from there.
-- Next: a Linux AppImage (puke_gui and puke_render with their libraries;
-  the recipe book needs a writable place for its footage, as an
-  AppImage is read-only), then the pip-installable module.
+- Done: a Linux AppImage (`packaging/appimage.sh`, with linuxdeploy):
+  puke_gui and puke_render with their libraries, about 120 MB, for
+  systems as new as the one it's built on. Its render matched the
+  build's exactly, and puke_gui ran from it on a bare X display.
+- Next: the pip-installable module, with the MCP server and the recipe
+  book (its footage downloaded into a folder of the user's own, as the
+  installed recipe book may not be writable). Then building the
+  AppImage on GitHub for releases, and trying it on a clean system.
 
 ### 3. Grain
 - Done: **AddGrain** (size and intensity per channel, a brightness

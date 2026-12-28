@@ -155,6 +155,28 @@ scripts, add `<prefix>/lib/puke/python` to `PYTHONPATH`. `puke-mcp` runs
 with the Python puke was built for (set `PUKE_PYTHON` to use another of
 the same version).
 
+### An AppImage
+
+```sh
+packaging/appimage.sh          # on Ubuntu 22.04, first: export CMAKE_ARGS=-DCMAKE_PREFIX_PATH=$HOME/.local/ocio-2.1
+```
+
+builds `build-appimage/puke-<version>-x86_64.AppImage`: puke_gui and
+puke_render with the libraries they need (Qt, OpenImageIO, OpenColorIO,
+OpenCV...), about 120 MB, as one file to copy to another machine and
+run, without installing anything:
+
+```sh
+./puke-0.1.0-x86_64.AppImage [shot.puke]           # puke_gui
+./puke-0.1.0-x86_64.AppImage render shot.puke      # puke_render
+```
+
+It runs on Linux systems with a C library as new as the one it was
+built on or newer, so build it on the oldest system it's for (22.04
+covers 22.04 and later). It doesn't need libfuse2. It has no Python
+module or MCP server (those are tied to a Python version); the recipe
+book and Blender add-ons are in the source tree.
+
 ## Using it
 
 ### The GUI
@@ -315,7 +337,7 @@ puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server for AI assistants |
 | `recipes/` | the recipe book and its example comps (`python/puke_recipes.py` reads it) |
-| `packaging/` | what installing needs besides the build: the desktop entry, icon and `puke-mcp` |
+| `packaging/` | what installing needs besides the build (the desktop entry, icon and `puke-mcp`), and the AppImage's build script |
 | `tests/` | tests, golden images and OFX test plugins |
 | `third_party/openfx/` | the OpenFX headers |
 
