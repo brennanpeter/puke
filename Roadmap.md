@@ -269,12 +269,15 @@ In planned order. Items further down are less settled.
   beside copies of the example comps. `packaging/wheel.sh` builds a
   wheel with the libraries inside (auditwheel); the MCP client test
   passed against both kinds of install.
+- Done: the libraries built for puke (`packaging/deps.sh`): OpenImageIO
+  3.2, OpenColorIO 2.5 and OpenCV 4.14 with only what puke uses, so
+  without the GDAL, MySQL and video codecs Ubuntu's bring along. The
+  AppImage went from 117 MB to 43, the wheel from 113 MB to 17 (six
+  libraries instead of 240). The suite, the recipes and a camera raw
+  read gave the same results as on Ubuntu's libraries.
 - Next: building the AppImage and wheels (one per Python version) on
   GitHub for releases, on the oldest system they're for, and trying
-  them on a clean one. With OpenImageIO built for puke (without the
-  GDAL, MySQL and video codecs Ubuntu's brings along) both would be
-  much smaller; the wheel is 113 MB now, over PyPI's 100 MB limit.
-  The name on PyPI: "puke" is taken (puke-vfx for now).
+  them on a clean one. Published on PyPI as puke-vfx.
 
 ### 3. Grain
 - Done: **AddGrain** (size and intensity per channel, a brightness

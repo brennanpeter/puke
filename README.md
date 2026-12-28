@@ -155,6 +155,23 @@ scripts, add `<prefix>/lib/puke/python` to `PYTHONPATH`. `puke-mcp` runs
 with the Python puke was built for (set `PUKE_PYTHON` to use another of
 the same version).
 
+### Smaller bundles: the libraries built for puke
+
+The AppImage and the wheel below carry the libraries puke links to.
+A distribution's OpenImageIO and OpenCV bring along video codecs, GDAL,
+MySQL and more that puke never uses, so build them first with only what
+puke needs (OpenImageIO 3.2, OpenColorIO 2.5, OpenCV 4.14; a few
+minutes on a fast machine, once):
+
+```sh
+packaging/deps.sh              # into build-deps/prefix
+export CMAKE_ARGS=-DCMAKE_PREFIX_PATH=$PWD/build-deps/prefix
+```
+
+Image formats kept: OpenEXR, TIFF, PNG, JPEG, DPX, Cineon, HDR, Targa
+and the rest of OpenImageIO's built-in ones, and camera raw. With them
+the AppImage is 43 MB instead of 117 and the wheel 17 MB instead of 113.
+
 ### An AppImage
 
 ```sh
@@ -163,7 +180,7 @@ packaging/appimage.sh          # on Ubuntu 22.04, first: export CMAKE_ARGS=-DCMA
 
 builds `build-appimage/puke-<version>-x86_64.AppImage`: puke_gui and
 puke_render with the libraries they need (Qt, OpenImageIO, OpenColorIO,
-OpenCV...), about 120 MB, as one file to copy to another machine and
+OpenCV...), 43 MB with the libraries above, as one file to copy to another machine and
 run, without installing anything:
 
 ```sh
@@ -190,16 +207,15 @@ to download its footage into `~/.local/share/puke/recipes`, next to
 copies of the example comps that read it.
 
 ```sh
-packaging/wheel.sh             # CMAKE_ARGS=-DCMAKE_PREFIX_PATH=... as for the AppImage
+packaging/wheel.sh             # with CMAKE_ARGS as for the AppImage
 ```
 
 builds a wheel with the libraries inside it, in `build-wheel/dist/`,
 which pip installs on machines without them (as new as this one or
 newer, for the same Python version):
 `pip install puke_vfx-0.1.0-cp310-cp310-manylinux_2_35_x86_64.whl`.
-It's about 110 MB, too big for PyPI without asking for a bigger limit,
-and most of it is libraries Ubuntu's OpenImageIO and OpenCV bring along
-that puke doesn't use; OpenImageIO built for puke would be much smaller.
+It's 17 MB with the libraries built by `packaging/deps.sh` (113 MB
+with Ubuntu's, over PyPI's 100 MB limit).
 
 ## Using it
 
@@ -362,7 +378,7 @@ puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server for AI assistants |
 | `recipes/` | the recipe book and its example comps (`python/puke_recipes.py` reads it) |
-| `packaging/` | what installing needs besides the build (the desktop entry, icon and `puke-mcp`), and the AppImage's build script |
+| `packaging/` | what installing needs besides the build (the desktop entry, icon and `puke-mcp`), and the scripts that build the AppImage, the wheel and their libraries |
 | `tests/` | tests, golden images and OFX test plugins |
 | `third_party/openfx/` | the OpenFX headers |
 

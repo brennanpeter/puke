@@ -18,7 +18,6 @@
 namespace puke {
 namespace {
 
-namespace OIIO = OIIO_NAMESPACE;
 namespace fs = std::filesystem;
 
 OIIO::TypeDesc parseDataType(const std::string& nodeName, const std::string& s) {

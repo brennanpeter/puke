@@ -9,6 +9,8 @@
 # PYTHON picks the Python (default python3); its version is the wheel's.
 # Extra CMake options go in CMAKE_ARGS, e.g. on Ubuntu 22.04:
 #   CMAKE_ARGS=-DCMAKE_PREFIX_PATH=$HOME/.local/ocio-2.1 packaging/wheel.sh
+# Built against the libraries from packaging/deps.sh, it's much smaller:
+#   CMAKE_ARGS=-DCMAKE_PREFIX_PATH=$PWD/build-deps/prefix packaging/wheel.sh
 #
 # auditwheel and patchelf (from PyPI, into WORK_DIR/tools) copy the
 # libraries in.

@@ -61,6 +61,10 @@ Keep the code building on all of these:
 - **OpenImageIO 2.2** and **OpenColorIO 2.1**.
 - **OpenCV 4.5** (core, imgproc, video), from `libopencv-video-dev`,
   which has no CMake package: CMakeLists.txt finds the files itself.
+- **And the newer ones `packaging/deps.sh` builds for the AppImage and
+  wheel**: OpenImageIO 3.2, OpenColorIO 2.5, OpenCV 4.14. Test both:
+  configure a second build directory with
+  `-DCMAKE_PREFIX_PATH=$PWD/build-deps/prefix`.
 - **MCP Python SDK 1.x and 2.x** (`puke_mcp.py` imports either).
 - OCIO built from source uses SSE math, which is off by about 3e-5, so
   color tests compare to 1e-4.
@@ -97,7 +101,7 @@ checks; skipped per recipe without its footage, from
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server: tools on top of a backend (its own project, or puke_gui's) |
 | `recipes/` | the recipe book (format in `recipes/README.md`, read by `python/puke_recipes.py`) |
-| `packaging/`, `pyproject.toml` | installing and bundling: the desktop entry, icon and `puke-mcp` launcher, the AppImage (`appimage.sh`) and wheel (`wheel.sh`) scripts, and pip's build |
+| `packaging/`, `pyproject.toml` | installing and bundling: the desktop entry, icon and `puke-mcp` launcher, the AppImage (`appimage.sh`) and wheel (`wheel.sh`) scripts, the libraries built for them (`deps.sh`), and pip's build |
 | `tests/` | tests, golden images, OFX test plugins |
 | `third_party/openfx/` | OpenFX headers (their own license) |
 
