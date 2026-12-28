@@ -116,6 +116,9 @@ foreach(test read_write engine nodes more_nodes roto animation proxy cli golden 
     set_tests_properties(${test} PROPERTIES ENVIRONMENT "OCIO=")
 endforeach()
 
+# Blender renders the tests read (tests/blender/make_fixtures.py makes them).
+target_compile_definitions(test_more_nodes PRIVATE PUKE_BLENDER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/blender")
+
 # The command-line test runs the real puke_render binary.
 target_compile_definitions(test_cli PRIVATE PUKE_RENDER_PATH="$<TARGET_FILE:puke_render>")
 add_dependencies(test_cli puke_render)
