@@ -155,6 +155,7 @@ on the pages, not float above them.
   the set.
 - **Changing it while you comp**: open the scene the script made
   (`blender -b -P recipes/set-extension/blender_scene.py -- --save
-  desk.blend`), move things, render again, and reload the Read in puke.
+  desk.blend`), move things, and render again: puke_gui shows the new
+  render by itself.
 - **Glowing CG**: an emissive object lights the set too, and the ratio
   carries that light (above 1) onto the plate.

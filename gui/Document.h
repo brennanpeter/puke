@@ -21,6 +21,7 @@ class TrackingNode;
 namespace pukegui {
 
 class DocCommand;
+class ReadWatcher;
 
 // The open project: its graph, file, and which nodes are selected and
 // viewed. Every edit goes through here, so the views (node graph,
@@ -48,6 +49,8 @@ public:
     // The frame being viewed. Changing it isn't an edit (not undoable, doesn't
     // make the document dirty).
     int frame() const { return frame_; }
+    // Watches the files Reads read, and asks for a render when they change.
+    const ReadWatcher& readWatcher() const { return *watcher_; }
     void setFrame(int frame);
     const puke::ProjectSettings& settings() const { return graph_->settings(); }
 
@@ -183,6 +186,7 @@ private:
     puke::Node* viewed_ = nullptr;
     std::string colorPick_;  // a parameter of selected_
     int frame_ = 1;
+    ReadWatcher* watcher_ = nullptr;  // a child QObject: shows Reads' files again when they change
 };
 
 }  // namespace pukegui

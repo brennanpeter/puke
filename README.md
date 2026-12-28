@@ -155,6 +155,11 @@ Read with Tab and pick a file with the **…** button next to its file,
 which finds the sequence in the same way. Typing a path with a frame token
 (`####`, `%04d` or `@@@`) fills in the range from the files on disk.
 
+When a file a Read uses changes on disk (a frame re-rendered in Blender, a
+plate replaced, missing frames written), the viewer shows it again by
+itself, once the file has stopped changing. Only the frames whose files
+changed are rendered again.
+
 Cameras come from Blender. Solve the shot's camera there (or animate
 one), then export it with
 [`tools/blender/puke_export_camera.py`](tools/blender/puke_export_camera.py):

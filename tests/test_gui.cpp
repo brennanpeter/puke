@@ -33,6 +33,7 @@
 #include <functional>
 
 #include "Document.h"
+#include "ReadWatcher.h"
 #include "MainWindow.h"
 #include "NodeGraphView.h"
 #include "ParamInteractWidget.h"
@@ -806,6 +807,59 @@ int main(int argc, char** argv) {
             CHECK(!viewer.busy() && !viewer.cachedFrames().empty());
             undo.undo();
             doc.removeNode(c);
+        }
+
+        // --- A Read's file changing on disk shows again by itself: written
+        // over, replaced by a rename (as many programs save), or appearing.
+        {
+            auto flat = [&](const fs::path& path, float v) {
+                test::ExrOptions fo;
+                fo.dataWindow = fo.displayWindow = {0, 0, 16, 16};
+                test::writeImage(path.string(), fo, [v](int, int, int c) { return c == 3 ? 1.0f : v; });
+            };
+            auto shows = [&](float v) {
+                return waitFor([&] {
+                    const auto& r = viewer.canvas()->result();
+                    return r.working && std::fabs(r.working->at(4, 4, 1) - v) < 1e-4f;
+                }, 5000);
+            };
+            const fs::path watched = dir / "watched.exr";
+            flat(watched, 0.25f);
+            puke::Node& rd = doc.createNode("Read", {600, 0});
+            doc.setParam(rd, "file", watched.string());
+            doc.setViewed(&rd);
+            CHECK(shows(0.25f));
+            QApplication::processEvents();
+            const ReadWatcher& rw = doc.readWatcher();
+            CHECK(rw.watchedFiles().contains(QString::fromStdString(watched.string())));
+            CHECK(rw.watchedFolders().contains(QString::fromStdString(dir.string())));
+
+            flat(watched, 0.75f);  // written over
+            CHECK(shows(0.75f));
+
+            flat(dir / "watched_new.exr", 0.5f);  // replaced by a rename
+            fs::rename(dir / "watched_new.exr", watched);
+            CHECK(shows(0.5f));
+            runEventsFor(ReadWatcher::kSettleMs + 100);
+            CHECK(rw.watchedFiles().contains(QString::fromStdString(watched.string())));  // still watched
+
+            // Other files in the folder (a Write's renders, say) don't count.
+            int asked = 0;
+            auto counting = QObject::connect(&doc, &Document::renderNeeded, [&] { ++asked; });
+            flat(dir / "unrelated.exr", 0.9f);
+            runEventsFor(ReadWatcher::kSettleMs + 300);
+            CHECK(asked == 0);
+            QObject::disconnect(counting);
+
+            const fs::path later = dir / "later.exr";  // a file that isn't there yet
+            doc.setParam(rd, "file", later.string());
+            CHECK(waitFor([&] { return !viewer.busy(); }));
+            flat(later, 0.125f);
+            CHECK(shows(0.125f));
+
+            doc.removeNode(rd);  // no Reads of it: not watched
+            QApplication::processEvents();
+            CHECK(!rw.watchedFiles().contains(QString::fromStdString(later.string())));
         }
 
         // --- Float files that don't say what they're in: the project's float

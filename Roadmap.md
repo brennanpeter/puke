@@ -364,9 +364,11 @@ shadows and bounce on the set), and puke multiplies the plate by it.
   script in its folder), and Read taking Blender's multilayer EXRs
   (Combined as RGBA, other passes by name; Blender 5's multi-part ones
   too). Tried in Blender 4.1 and 5.2.
-- Next, in order: Reads reloading when their files change, so a render
-  from Blender updates the comp; VectorBlur reading Blender's Vector
-  pass; perhaps merging a 360 camera's bracketed exposures into an HDRI.
+- Done (item 2): puke_gui shows a Read's file again when it changes on
+  disk (written over, replaced by a rename, or appearing), once it has
+  stopped changing for 0.4 s, so a render from Blender updates the comp.
+- Next, in order: VectorBlur reading Blender's Vector pass; perhaps
+  merging a 360 camera's bracketed exposures into an HDRI.
 - Later: Compify-style de-lighting (the plate divided by the set's baked
   light) for CG that changes the set's light a lot.
 
@@ -402,6 +404,9 @@ assistant can work from one).
 
 Smaller items already marked in the code:
 
+- **Files changing on disk**: puke_gui watches at most 4000 of the
+  files Reads use (`ReadWatcher`), and network drives may not report
+  changes at all; there's no Reload button to fall back on yet.
 - **MotionVectors**: works out the whole frame's flow on every render,
   even when only part of the frame is asked for, so the viewer showing a
   different part of the same frame works it out again (0.3 s an HD frame
