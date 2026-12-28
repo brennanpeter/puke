@@ -21,13 +21,19 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
 - **Nodes**: Read, Write, Constant, Grade, Merge, Transform, CornerPin, STMap, LensDistortion, Crop,
   Reformat, Shuffle, Premult/Unpremult, Blur, ColorSpace, Roto, Keyer,
   Despill, AddGrain, Denoise, TimeOffset, FrameHold, FrameBlend, TimeBlur, Retime, Tracker,
-  PlanarTracker, MotionVectors (optical flow), VectorWarp, VectorBlur, Camera, Card, Backdrop.
+  PlanarTracker, MotionVectors (optical flow), VectorWarp, VectorBlur, Camera, Card, Backdrop,
+  HDRMerge, Stitch360.
 - **3D from Blender**: track and solve the camera in Blender, export it
   with puke's script, and import it as a Camera keyed on every frame.
   Cards put images on flat planes in 3D, seen through it (signs, set
   extensions, skies). CG rendered in Blender with puke's set extension
   script brings its shadows and bounce onto the real set, as a pass
   that multiplies the plate.
+- **HDRIs from a 360 camera**: HDRMerge merges bracketed exposures (best
+  as camera raw DNGs, which Read decodes as linear light) and Stitch360
+  turns an Insta360's dual fisheye image into an equirectangular
+  panorama, with the camera's own lens calibration from its file, for
+  lighting CG in Blender like the set it goes into.
 - **OpenFX plugins**: filters, generators and transitions, with plugin
   overlays drawn in the viewer (with OpenGL, or the OFX 1.5 Draw suite)
   and plugins' own parameter controls in the properties panel. Plugins

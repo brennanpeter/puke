@@ -371,6 +371,19 @@ shadows and bounce on the set), and puke multiplies the plate by it.
   merging a 360 camera's bracketed exposures into an HDRI.
 - Later: Compify-style de-lighting (the plate divided by the set's baked
   light) for CG that changes the set's light a lot.
+- Done (item 4): HDRIs from a 360 camera's brackets. Read decodes camera
+  raw files (DNG) as linear light; HDRMerge merges up to 8 exposures,
+  measuring how bright each is from the images (so flickering lights and
+  white balance drift between shots are taken out); Stitch360 makes an
+  Insta360's dual fisheye image (its .insp, or its DNG's lenses one above
+  the other) an equirectangular panorama with the lens calibration the
+  camera stores in the file, and can take out the raw files' vignetting
+  (measured on an X3). Tried on an X3's DNG brackets of two stations:
+  within 1% of a separate Python merge and stitch, and lit test balls in
+  Cycles as expected.
+- Later: lining up the seams by themselves (the back lens's turn is
+  parameters, 0 by default; fitting it to the overlap wasn't reliable
+  enough); raw vignetting for cameras other than the X3.
 
 ### Also, smaller
 - Cancelling `puke_render` and Python renders; built-in nodes checking

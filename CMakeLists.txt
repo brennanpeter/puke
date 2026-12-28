@@ -62,6 +62,7 @@ add_library(puke_core
     src/nodes/MotionVectorsNode.cpp
     src/nodes/VectorBlurNode.cpp
     src/nodes/VectorWarpNode.cpp
+    src/nodes/PanoramaNodes.cpp
     src/nodes/TimeNodes.cpp
     src/nodes/TrackerNode.cpp
     src/nodes/PlanarTrackerNode.cpp

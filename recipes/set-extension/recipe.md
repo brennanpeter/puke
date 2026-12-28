@@ -75,8 +75,13 @@ In Blender:
    bounce land needs to be right; the rest can be missing.
 3. **The CG**, standing on the set.
 4. **The lighting**: match the plate's. Best is an HDRI taken where it
-   was filmed (a 360° camera, bracketed exposures) in the World, turned
-   so its sun or windows line up. Without one, place lights where the
+   was filmed in the World, turned so its sun or windows line up. With
+   an Insta360, shoot brackets in RAW (DNG) from a tripod, then in puke:
+   a Read of each DNG into an HDRMerge, then Stitch360 (calibration: one
+   of the DNGs; vignetting on), written as an EXR. Under mains-powered
+   lights, keep exposures to 1/120 s or longer where you can: shorter
+   ones catch the lights flickering (HDRMerge evens that out, but less
+   noise is better). Without one, place lights where the
    plate's are, and look at real objects in the plate: which side is lit,
    which way shadows fall, how soft they are. Here the mugs are lit from
    the left and front left, by the desk lamp and a soft warm key.
