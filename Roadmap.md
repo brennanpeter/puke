@@ -353,6 +353,23 @@ In planned order. Items further down are less settled.
   (VectorWarp uses one, and pays for both); holding paint out where
   something passes in front (occlusion).
 
+### 8. Set extension with Blender
+Blender does the 3D (geometry, lighting, shadows), puke the comp, with
+the plate never re-rendered: Blender gives the CG and a light ratio (its
+shadows and bounce on the set), and puke multiplies the plate by it.
+- Done (item 1): `tools/blender/puke_set_extension.py` (set geometry as
+  Cycles shadow catchers showing the plate, projected through the
+  camera; multilayer EXR output with the Shadow Catcher pass), the "Set
+  extension with Blender" recipe (CG on the desk in 04_4a, made by a
+  script in its folder), and Read taking Blender's multilayer EXRs
+  (Combined as RGBA, other passes by name).
+- Next, in order: Reads reloading when their files change, so a render
+  from Blender updates the comp; VectorBlur reading Blender's Vector
+  pass; perhaps merging a 360 camera's bracketed exposures into an HDRI.
+- Later: Compify-style de-lighting (the plate divided by the set's baked
+  light) for CG that changes the set's light a lot; the add-on is only
+  tried in Blender 4.1 so far.
+
 ### Also, smaller
 - Cancelling `puke_render` and Python renders; built-in nodes checking
   for cancel within a tile.

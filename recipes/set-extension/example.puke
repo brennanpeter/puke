@@ -1,0 +1,103 @@
+{
+  "format": "puke",
+  "version": 1,
+  "settings": {
+    "first_frame": 200,
+    "last_frame": 223,
+    "fps": 24.0,
+    "format": {
+      "width": 1920,
+      "height": 1012
+    }
+  },
+  "nodes": [
+    {
+      "name": "Plate",
+      "type": "Read",
+      "inputs": [],
+      "params": {
+        "file": "../footage/04_4a/04_4a_#####.exr",
+        "first": 200,
+        "last": 223
+      },
+      "position": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "CG",
+      "type": "Read",
+      "inputs": [],
+      "params": {
+        "file": "cg.exr"
+      },
+      "position": [
+        300.0,
+        0.0
+      ]
+    },
+    {
+      "name": "LightRatio",
+      "type": "Shuffle",
+      "inputs": [
+        "CG"
+      ],
+      "params": {
+        "alpha": "1",
+        "blue": "Shadow Catcher.B",
+        "green": "Shadow Catcher.G",
+        "red": "Shadow Catcher.R"
+      },
+      "position": [
+        150.0,
+        120.0
+      ]
+    },
+    {
+      "name": "Relight",
+      "type": "Merge",
+      "inputs": [
+        "Plate",
+        "LightRatio"
+      ],
+      "params": {
+        "operation": "multiply"
+      },
+      "position": [
+        0.0,
+        240.0
+      ]
+    },
+    {
+      "name": "Soften",
+      "type": "Blur",
+      "inputs": [
+        "CG"
+      ],
+      "params": {
+        "size": [
+          1.5,
+          1.5
+        ]
+      },
+      "position": [
+        300.0,
+        240.0
+      ]
+    },
+    {
+      "name": "Comp",
+      "type": "Merge",
+      "inputs": [
+        "Relight",
+        "Soften"
+      ],
+      "params": {},
+      "position": [
+        0.0,
+        360.0
+      ]
+    }
+  ]
+}

@@ -106,11 +106,51 @@ OIIO::ImageSpec fileSpec(const std::string& nodeName, const std::string& path) {
     return spec;
 }
 
+// Channel names as puke uses them. Blender's multilayer EXRs name every
+// channel "<view layer>.<pass>.<channel>" ("ViewLayer.Combined.R",
+// "ViewLayer.Shadow Catcher.R"), with no plain R, G and B: the first view
+// layer's Combined pass (in the file's order, which is alphabetical) becomes
+// R, G, B and A, so the file reads like any other, and when there's only one
+// view layer its name is dropped from the other passes ("Shadow Catcher.R").
+std::vector<std::string> channelNames(const std::vector<std::string>& names) {
+    auto has = [&](const std::string& n) { return std::find(names.begin(), names.end(), n) != names.end(); };
+    if (has("R") || has("G") || has("B") || has("Y")) return names;
+    std::string combined;  // "<view layer>.Combined." of the first view layer that has one
+    for (const auto& n : names) {
+        const auto at = n.find("Combined.");
+        if (at != std::string::npos && (at == 0 || n[at - 1] == '.') && n.find('.', at + 9) == std::string::npos) {
+            combined = n.substr(0, at + 9);
+            break;
+        }
+    }
+    if (combined.empty()) return names;
+    // One view layer: every name starts with it.
+    const std::string layer = combined.size() > 9 ? combined.substr(0, combined.size() - 9) : "";
+    const bool one = !layer.empty() && std::all_of(names.begin(), names.end(), [&](const std::string& n) {
+        return n.size() > layer.size() && n.compare(0, layer.size(), layer) == 0;
+    });
+    std::vector<std::string> out;
+    for (const auto& n : names) {
+        if (n.size() > combined.size() && n.compare(0, combined.size(), combined) == 0)
+            out.push_back(n.substr(combined.size()));
+        else if (one)
+            out.push_back(n.substr(layer.size()));
+        else
+            out.push_back(n);
+    }
+    // Don't make two channels with the same name.
+    for (std::size_t i = 0; i < out.size(); ++i)
+        for (std::size_t j = i + 1; j < out.size(); ++j)
+            if (out[i] == out[j]) return names;
+    return out;
+}
+
 ImageInfo infoFromSpec(const OIIO::ImageSpec& s) {
     ImageInfo info;
     info.dataWindow = {s.x, s.y, s.x + s.width, s.y + s.height};
     info.displayWindow = {s.full_x, s.full_y, s.full_x + s.full_width, s.full_y + s.full_height};
-    info.channels.assign(s.channelnames.begin(), s.channelnames.end());
+    const auto names = channelNames({s.channelnames.begin(), s.channelnames.end()});
+    info.channels.assign(names.begin(), names.end());
     return info;
 }
 

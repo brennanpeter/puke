@@ -25,7 +25,9 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
 - **3D from Blender**: track and solve the camera in Blender, export it
   with puke's script, and import it as a Camera keyed on every frame.
   Cards put images on flat planes in 3D, seen through it (signs, set
-  extensions, skies).
+  extensions, skies). CG rendered in Blender with puke's set extension
+  script brings its shadows and bounce onto the real set, as a pass
+  that multiplies the plate.
 - **OpenFX plugins**: filters, generators and transitions, with plugin
   overlays drawn in the viewer (with OpenGL, or the OFX 1.5 Draw suite)
   and plugins' own parameter controls in the properties panel. Plugins
@@ -166,6 +168,15 @@ Location, its Rotation, and twice its X scale as the width. Set the
 project's format to the shot's resolution, since the camera sees the
 project's frame.
 
+CG goes the other way: render it in Blender and comp it in puke.
+[`tools/blender/puke_set_extension.py`](tools/blender/puke_set_extension.py)
+(Render Properties > puke Set Extension) makes rough geometry of the
+filmed set into shadow catchers showing the plate, and sets the render up
+for puke: multilayer EXRs with the CG and a light ratio, its shadows and
+bounce on the set, to multiply the plate by. puke reads Blender's
+multilayer EXRs with the Combined pass as R, G, B and A and the other
+passes by name. The "Set extension with Blender" recipe goes through it.
+
 ### The command line
 
 ```sh
@@ -257,7 +268,7 @@ puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
 | `include/puke/`, `src/` | the library: core types, graph, engine, nodes, color, OFX host, projects |
 | `gui/` | the Qt GUI (`AssistantServer` is what the MCP server talks to) |
 | `tools/puke_render.cpp` | the command-line renderer |
-| `tools/blender/` | the Blender script that exports cameras for puke |
+| `tools/blender/` | Blender scripts: exporting cameras for puke, and setting up CG renders for a puke comp |
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server for AI assistants |
 | `recipes/` | the recipe book and its example comps (`python/puke_recipes.py` reads it) |
