@@ -34,7 +34,6 @@
 #include "puke/nodes/TransformNode.h"
 
 namespace fs = std::filesystem;
-namespace OIIO = OIIO_NAMESPACE;
 using namespace puke;
 
 // Largest per-channel difference allowed. Tight enough to catch real changes,

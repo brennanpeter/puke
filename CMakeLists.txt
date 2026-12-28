@@ -7,6 +7,11 @@ include(GNUInstallDirs)
 # (OpenColorIO built into ~/.local, say).
 set(CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
+# That leaves out folders inside the source tree, like packaging/deps.sh's
+# build-deps/prefix, so add the CMAKE_PREFIX_PATH ones by name.
+foreach(prefix IN LISTS CMAKE_PREFIX_PATH)
+    list(APPEND CMAKE_INSTALL_RPATH "${prefix}/lib")
+endforeach()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

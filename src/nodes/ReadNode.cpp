@@ -22,8 +22,6 @@
 namespace puke {
 namespace {
 
-namespace OIIO = OIIO_NAMESPACE;
-
 // Between frames, a Read gives the nearest whole frame: a plate holds still
 // under motion blur (it has its own), and blending frames is for a retime.
 int wholeFrame(double frame) { return static_cast<int>(std::floor(frame + 0.5)); }

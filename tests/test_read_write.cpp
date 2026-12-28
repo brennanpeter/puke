@@ -24,7 +24,6 @@
 #include "puke/nodes/Registry.h"
 #include "puke/nodes/WriteNode.h"
 
-namespace OIIO = OIIO_NAMESPACE;
 namespace fs = std::filesystem;
 using namespace puke;
 using test::SourceNode;
@@ -507,7 +506,7 @@ static void testWriteDisplayWindow() {
         auto in = OIIO::ImageInput::open(path);
         const OIIO::ImageSpec spec = in->spec();
         std::vector<float> v(static_cast<std::size_t>(spec.width) * spec.height * spec.nchannels);
-        in->read_image(OIIO::TypeDesc::FLOAT, v.data());
+        in->read_image(0, 0, 0, spec.nchannels, OIIO::TypeDesc::FLOAT, v.data());
         return std::pair{spec, v};
     };
     const float step = 1 / 255.0f;

@@ -26,7 +26,6 @@
 #endif
 
 namespace fs = std::filesystem;
-namespace OIIO = OIIO_NAMESPACE;
 
 static fs::path g_dir;
 

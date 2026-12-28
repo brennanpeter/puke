@@ -8,6 +8,8 @@
 #
 # Extra CMake options go in CMAKE_ARGS, e.g. on Ubuntu 22.04:
 #   CMAKE_ARGS=-DCMAKE_PREFIX_PATH=$HOME/.local/ocio-2.1 packaging/appimage.sh
+# Built against the libraries from packaging/deps.sh, it's much smaller:
+#   CMAKE_ARGS=-DCMAKE_PREFIX_PATH=$PWD/build-deps/prefix packaging/appimage.sh
 #
 # It downloads linuxdeploy and its Qt plugin, the versions below, checked
 # against their SHA-256 sums.
