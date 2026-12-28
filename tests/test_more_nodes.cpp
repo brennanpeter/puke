@@ -6,6 +6,9 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <memory>
+#include <vector>
+#include <fstream>
 #include <string>
 
 #include "TestUtil.h"
@@ -17,6 +20,7 @@
 #include "puke/nodes/CameraNodes.h"
 #include "puke/nodes/GrainNodes.h"
 #include "puke/nodes/LensDistortionNode.h"
+#include "puke/nodes/PanoramaNodes.h"
 #include "puke/nodes/PlanarTrackerNode.h"
 #include "puke/nodes/Registry.h"
 #include "puke/nodes/TimeNodes.h"
@@ -312,7 +316,7 @@ static void testBlurMatchesReference() {
                 for (int x = got.region().x0; x < got.region().x1; ++x)
                     for (int c = 0; c < got.numChannels(); ++c)
                         worst = std::max(worst, std::fabs(got.pixel(x, y)[c] - want.pixel(x, y)[c]));
-            CHECK(worst < 1e-5f);
+    CHECK(worst < 1e-5f);
             if (worst >= 1e-5f) std::fprintf(stderr, "  %s %g x %g: off by %g\n", filter, size[0], size[1], worst);
         }
     }
@@ -1974,6 +1978,142 @@ static void testVectorBlur() {
     CHECK_THROWS(Engine().info(blur, ctx), "VectorBlur1: the vectors input has no forward.u channel");
 }
 
+static void testHDRMerge() {
+    // A scene from 0.001 to 50 across (a log ramp), shot at four exposures
+    // 2 stops apart, clipped at 1, connected in no particular order; one
+    // shot's red is 10% off (white balance drifting between shots).
+    const Box box{0, 0, 256, 32};
+    auto scene = [](int x) { return std::pow(10.0, -3 + 4.7 * (x + 0.5) / 256); };
+    const double exposures[] = {0.16, 0.01, 0.64, 0.04};
+    Graph g;
+    Node& merge = add(g, "HDRMerge", "Merge");
+    std::vector<Node*> shots;
+    for (int i = 0; i < 4; ++i) {
+        const double e = exposures[i], red = i == 3 ? 1.1 : 1.0;
+        shots.push_back(&g.add(std::make_unique<SourceNode>(
+            "Shot" + std::to_string(i), box, ChannelList{"R", "G", "B"},
+            [=](int x, int, int c) { return float(std::min(1.0, scene(x) * e * (c == 0 ? red : 1.0) * (1 + 0.1 * c))); },
+            box)));
+        g.connect(*shots.back(), merge, i);
+    }
+    // As bright as the middle exposure (the third darkest, 0.16), everywhere:
+    // the brightest parts from the darkest shot, which alone isn't clipped there.
+    const Image out = renderChecked(merge);
+    double worst = 0;
+    for (int x = 0; x < 256; ++x)
+        for (int c = 0; c < 3; ++c)
+            worst = std::max(worst, std::fabs(out.pixel(x, 5)[c] / (scene(x) * 0.16 * (1 + 0.1 * c)) - 1));
+    CHECK(worst < 2e-3);
+    CHECK(out.pixel(255, 0)[1] > 7);  // 50 x 0.16, far past all but the darkest shot's clipping
+
+    // Exposures too far apart to compare: said so.
+    Graph far;
+    Node& m2 = far.add(createNode("HDRMerge", "Merge"));
+    for (int i = 0; i < 2; ++i) {
+        const double e = i == 0 ? 1e-4 : 10;
+        Node& shot = far.add(std::make_unique<SourceNode>("Shot" + std::to_string(i), box, ChannelList{"R", "G", "B"},
+                                                          [=](int x, int, int) { return float(std::min(1.0, scene(x) * e)); }, box));
+        far.connect(shot, m2, i);
+    }
+    CHECK(test::errorFrom([&] { Engine().render(m2, {}, box); }).find("too far apart") != std::string::npos);
+}
+
+static void testStitch360() {
+    using Calibration = Stitch360Node::Calibration;
+    // An .insp holds its calibration with the lenses side by side; a DNG
+    // with them one above the other. Both read as side by side, and the
+    // simpler calibration string the files also hold is passed over.
+    const std::string insp =
+        "junk 2_2907.540_2982.300_3006.810_0.326_-0.274_90.259_2919.860_8925.000_3000.550_-0.077_-0.159_88.707_11904_5952_2887 "
+        "\x01\x02" "2_1.948170_4622.460_4621.700_2986.200_2995.900_0.109_-0.306_90.288_0.000000_0.000000_0.000000_0.39759511_"
+        "1.30118394_-4.02869940_0.00145809_-0.00081110_11904_5952_71_1.948170_4635.210_4635.300_8927.420_2993.930_-0.198_"
+        "-0.184_88.684_-0.000723_-0.000006_-0.027008_0.41994950_1.15664542_-3.77357745_-0.00002612_-0.00034401_11904_5952_71_"
+        "199424";
+    const std::string dng = std::string("15:46\0", 6) +
+        "2_1.948170_4622.460_4621.700_2986.200_2995.900_0.109_-0.306_90.288_0.000000_0.000000_0.000000_0.39759511_"
+        "1.30118394_-4.02869940_0.00145809_-0.00081110_5952_11904_71_1.948170_4635.210_4635.300_2975.420_8945.930_-0.198_"
+        "-0.184_88.684_-0.000723_-0.000006_-0.027008_0.41994950_1.15664542_-3.77357745_-0.00002612_-0.00034401_5952_11904_71_"
+        "199424 -0.0";
+    const auto a = Stitch360Node::parseCalibration(insp), b = Stitch360Node::parseCalibration(dng);
+    CHECK(a && b && !Stitch360Node::parseCalibration("2_1_2_3 nothing here"));
+    if (a && b) {
+        CHECK(a->width == 11904 && b->width == 11904);
+        CHECK_NEAR(a->lenses[0].xi, 1.94817);
+        CHECK_NEAR(a->lenses[1].cx, 8927.42);
+        CHECK_NEAR(b->lenses[1].cx, 8927.42);
+        CHECK_NEAR(b->lenses[1].cy, 2993.93);
+        CHECK_NEAR(a->lenses[1].distortion[4], -0.00034401);
+        const Calibration x3 = Stitch360Node::typicalX3();
+        CHECK_NEAR(x3.lenses[1].fx, a->lenses[1].fx);
+    }
+
+    // Which way is which: a small dual fisheye image (the typical X3's
+    // calibration, scaled) whose front lens is red and back lens green;
+    // blue where its image is above the lens's centre, alpha where right
+    // of it. Side by side, and one above the other as in a DNG.
+    const Calibration cal = Stitch360Node::typicalX3();
+    const double k = 400.0 / cal.width;
+    for (const bool stacked : {false, true}) {
+        const Box frame = stacked ? Box{0, 0, 200, 400} : Box{0, 0, 400, 200};
+        Graph g;
+        Node& src = g.add(std::make_unique<SourceNode>(
+            "Fisheye", frame, ChannelList{"R", "G", "B", "A"},
+            [&, stacked](int x, int y, int c) {
+                const bool back = stacked ? y >= 200 : x >= 200;
+                const double sx = stacked && back ? x + 200 : x, sy = stacked && back ? y - 200 : y;
+                const auto& lens = cal.lenses[back];
+                if (c == 0) return back ? 0.f : 1.f;
+                if (c == 1) return back ? 1.f : 0.f;
+                if (c == 2) return sy + 0.5 < lens.cy * k ? 1.f : 0.f;
+                return sx + 0.5 > lens.cx * k ? 1.f : 0.f;
+            },
+            frame));
+        Node& stitch = add(g, "Stitch360", "Stitch");
+        g.connect(src, stitch, 0);
+        stitch.setParam("width", 256);
+        const Image pano = renderChecked(stitch);
+        CHECK((pano.region() == Box{0, 0, 256, 128}));
+        const float* front = pano.pixel(128 + 20, 40);  // ahead, a little right and up
+        const float* behind = pano.pixel(10, 90);       // behind, below
+        CHECK(front[0] == 1 && front[1] == 0 && front[2] == 1 && front[3] == 1);
+        // Behind, the back lens's right is the panorama's left: x 10 is right of its centre.
+        CHECK(behind[0] == 0 && behind[1] == 1 && behind[2] == 0 && behind[3] == 1);
+        CHECK(pano.pixel(128 - 20, 90)[3] == 0);  // ahead, left and down
+        // Across the seams (90 degrees either side), the two blend.
+        CHECK(pano.pixel(64, 64)[0] > 0.1 && pano.pixel(64, 64)[1] > 0.1);
+        CHECK(pano.pixel(191, 64)[0] > 0.1 && pano.pixel(191, 64)[1] > 0.1);
+    }
+
+    // Vignetting: a flat grey image comes out flat, or brighter towards the
+    // lenses' edges (the seams) with it on.
+    Graph g;
+    const Box frame{0, 0, 400, 200};
+    Node& flat = g.add(std::make_unique<SourceNode>("Flat", frame, ChannelList{"R", "G", "B"},
+                                                    [](int, int, int) { return 0.5f; }, frame));
+    Node& stitch = add(g, "Stitch360", "Stitch");
+    g.connect(flat, stitch, 0);
+    stitch.setParam("width", 256);
+    Image pano = renderChecked(stitch);
+    CHECK_NEAR(pano.pixel(64, 64)[1], 0.5);
+    CHECK_NEAR(pano.pixel(128, 64)[1], 0.5);
+    stitch.setParam("vignetting", true);
+    pano = renderChecked(stitch);
+    CHECK(std::fabs(pano.pixel(128, 64)[1] - 0.5) < 0.01 && pano.pixel(64, 64)[1] > 0.75);
+
+    // Not a dual fisheye image; a calibration file without one.
+    Graph bad;
+    Node& square = bad.add(std::make_unique<SourceNode>("Square", Box{0, 0, 32, 32}, ChannelList{"R"},
+                                                        [](int, int, int) { return 1.f; }));
+    Node& s2 = add(bad, "Stitch360", "Stitch");
+    bad.connect(square, s2, 0);
+    CHECK(test::errorFrom([&] { Engine().info(s2, {}); }).find("dual fisheye") != std::string::npos);
+    const std::string file = "stitch360_no_calibration.txt";
+    std::ofstream(file) << "nothing";
+    s2.setParam("calibration", file);
+    CHECK(test::errorFrom([&] { Engine().info(s2, {}); }).find("no Insta360 lens calibration") != std::string::npos);
+    std::remove(file.c_str());
+}
+
 static void testCornerPin() {
     Graph g;
     // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
@@ -2076,6 +2216,8 @@ int main() {
         testMotionRetime();
         testMotionDenoise();
         testVectorBlur();
+        testHDRMerge();
+        testStitch360();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         return 1;

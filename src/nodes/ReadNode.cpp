@@ -92,10 +92,15 @@ public:
 
 private:
     static OpenedFile open(const std::string& nodeName, const std::string& path) {
-        auto in = OIIO::ImageInput::open(path);
+        // Camera raw files decoded as linear light (OIIO's default bends
+        // them with a gamma curve); other formats ignore this.
+        OIIO::ImageSpec config;
+        config.attribute("raw:ColorSpace", "linear");
+        auto in = OIIO::ImageInput::open(path, &config);
         if (!in) throw Error(nodeName + ": cannot open '" + path + "': " + OIIO::geterror());
         OpenedFile f{std::move(in), {}, path, {}};
         f.spec = f.in->spec();
+        if (std::string(f.in->format_name()) == "raw") f.spec.attribute("puke:raw", 1);
         if (f.spec.deep) throw Error(nodeName + ": deep images are not supported yet: " + path);
         if (f.spec.depth > 1) throw Error(nodeName + ": volume images are not supported: " + path);
         f.parts.push_back({0, f.spec.nchannels, f.spec.tile_width, f.spec.tile_height});
@@ -183,6 +188,8 @@ ImageInfo infoFromSpec(const OIIO::ImageSpec& s) {
 // the project's default when they have none (or ones not known here);
 // integer files are display-referred, so sRGB.
 ReadNode::AutoColorSpace chooseAuto(const OIIO::ImageSpec& spec, const std::string& floatDefault) {
+    if (spec.get_int_attribute("puke:raw", 0))
+        return {"Linear Rec.709 (sRGB)", "a camera raw file, which is decoded as linear Rec.709"};
     if (!spec.format.is_floating_point()) return {"matte_paint", "an integer file, so sRGB"};
     const auto* chroma = spec.find_attribute("chromaticities", OIIO::TypeDesc(OIIO::TypeDesc::FLOAT, 8));
     if (!chroma) return {floatDefault, "the file doesn't say, so the project's default for float files"};
@@ -356,7 +363,7 @@ std::vector<ParamSpec> ReadNode::paramSpecs() const {
         optional(make("first", Kind::Int, 1, "First frame of the sequence", 0, 2000)),
         optional(make("last", Kind::Int, 1, "Last frame of the sequence", 0, 2000)),
         choice("outside", {"hold", "black", "error"}, "hold", "Frames outside first..last"),
-        colorSpace("colorspace", "auto", "The file's color space (auto: float files by their chromaticities, else the project's float default; integer files sRGB)", true),
+        colorSpace("colorspace", "auto", "The file's color space (auto: float files by their chromaticities, else the project's float default; camera raw files linear Rec.709; other integer files sRGB)", true),
     };
 }
 

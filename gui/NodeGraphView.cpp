@@ -287,15 +287,21 @@ public:
         }
         list_->setCurrentRow(0);
         connect(edit_, &QLineEdit::textChanged, this, [this](const QString& text) {
-            int first = -1;
+            // The first type starting with the text is picked ("merg": Merge,
+            // not HDRMerge), else the first containing it.
+            int first = -1, firstStart = -1;
             for (int i = 0; i < list_->count(); ++i) {
                 auto* it = list_->item(i);
-                const bool show = it->text().contains(text, Qt::CaseInsensitive) ||
-                                  it->data(Qt::UserRole).toString().contains(text, Qt::CaseInsensitive);
+                const QString type = it->data(Qt::UserRole).toString();
+                const bool show = it->text().contains(text, Qt::CaseInsensitive) || type.contains(text, Qt::CaseInsensitive);
                 it->setHidden(!show);
                 if (show && first < 0) first = i;
+                if (show && firstStart < 0 &&
+                    (it->text().startsWith(text, Qt::CaseInsensitive) || type.startsWith(text, Qt::CaseInsensitive)))
+                    firstStart = i;
             }
-            if (first >= 0) list_->setCurrentRow(first);
+            if (firstStart >= 0) list_->setCurrentRow(firstStart);
+            else if (first >= 0) list_->setCurrentRow(first);
         });
         connect(edit_, &QLineEdit::returnPressed, this, [this] { choose(list_->currentItem()); });
         connect(list_, &QListWidget::itemActivated, this, [this](QListWidgetItem* it) { choose(it); });
