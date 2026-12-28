@@ -10,6 +10,7 @@
 #include <vector>
 #include <fstream>
 #include <string>
+#include <tuple>
 
 #include "TestUtil.h"
 #include "puke/engine/Engine.h"
@@ -2114,6 +2115,77 @@ static void testStitch360() {
     std::remove(file.c_str());
 }
 
+// Reads one of the Blender renders in tests/blender.
+static Node& readBlender(Graph& g, const std::string& name, const std::string& file) {
+    Node& read = add(g, "Read", name.c_str());
+    read.setParam("file", std::string(PUKE_BLENDER_DIR) + "/" + file);
+    read.setParam("colorspace", std::string("scene_linear"));
+    return read;
+}
+
+// The middle of channel `c`'s mass over `box`.
+static Vec2 centroid(const Image& img, int c, const Box& box) {
+    double sx = 0, sy = 0, total = 0;
+    for (int y = box.y0; y < box.y1; ++y)
+        for (int x = box.x0; x < box.x1; ++x) {
+            const double v = img.pixel(x, y)[c];
+            sx += v * (x + 0.5), sy += v * (y + 0.5), total += v;
+        }
+    return {sx / total, sy / total};
+}
+
+static void testBlenderVectors() {
+    // A square moving 10 pixels right and 5 up a frame, rendered in
+    // Blender with its Vector pass: following it forward and back moves the
+    // square that way (Blender's vectors point the other way to puke's in
+    // places, with y up). The render has vectors only where the square is
+    // now, so it moves part of the way: the direction is what's checked.
+    Graph g;
+    Node& square = readBlender(g, "Square", "square.exr");
+    Node& warp = add(g, "VectorWarp", "Warp");
+    g.connect(square, warp, 0);
+    g.connect(square, warp, 1);
+    warp.setParam("reference_frame", 1);
+    const Box box{0, 0, 160, 100};
+    RenderContext at1;
+    at1.frame = 1;
+    const Image still = Engine().render(square, at1, box);
+    const Vec2 from = centroid(still, still.channelIndex("A"), box);
+    for (const auto& [frame, sign] : {std::tuple{2.0, 1.0}, std::tuple{0.0, -1.0}}) {
+        RenderContext ctx;
+        ctx.frame = frame;
+        const Image moved = renderChecked(warp, ctx);
+        const Vec2 to = centroid(moved, moved.channelIndex("A"), box);
+        const double dx = (to[0] - from[0]) * sign, dy = (to[1] - from[1]) * sign;
+        CHECK(dx > 4 && dy < -2 && std::fabs(dx - 2 * -dy) < 1);  // right and up (y down), twice as far across
+    }
+
+    // Moving fast, 40 right and 20 up a frame: VectorBlur with its Vector
+    // pass gets close to Blender's own motion blur (a 0.5 frame shutter),
+    // smearing it past its edges over the empty background.
+    Node& fast = readBlender(g, "Fast", "square_fast.exr");
+    Node& real = readBlender(g, "Real", "square_fast_blur.exr");
+    Node& blur = add(g, "VectorBlur", "Blur");
+    g.connect(fast, blur, 0);
+    g.connect(fast, blur, 1);
+    blur.setParam("shutter", 0.5);
+    const Image truth = Engine().render(real, at1, box);
+    const Image sharp = Engine().render(fast, at1, box);
+    const Image blurred = renderChecked(blur, at1);
+    auto alphaError = [&](const Image& img) {
+        const int c = img.channelIndex("A"), t = truth.channelIndex("A");
+        double sum = 0;
+        for (int y = box.y0; y < box.y1; ++y)
+            for (int x = box.x0; x < box.x1; ++x) sum += std::fabs(img.pixel(x, y)[c] - truth.pixel(x, y)[t]);
+        return sum / box.area();
+    };
+    CHECK(alphaError(blurred) < alphaError(sharp) / 8);
+    // 6 pixels left of the square's edge, where only the smear reaches.
+    CHECK(sharp.pixel(64, 50)[sharp.channelIndex("A")] == 0);
+    const float smear = blurred.pixel(64, 50)[blurred.channelIndex("A")];
+    CHECK(smear > 0.15f && std::fabs(smear - truth.pixel(64, 50)[truth.channelIndex("A")]) < 0.05f);
+}
+
 static void testCornerPin() {
     Graph g;
     // A gradient (value x + 100 y), which bilinear sampling reproduces exactly anywhere inside it.
@@ -2216,6 +2288,7 @@ int main() {
         testMotionRetime();
         testMotionDenoise();
         testVectorBlur();
+        testBlenderVectors();
         testHDRMerge();
         testStitch360();
     } catch (const std::exception& e) {

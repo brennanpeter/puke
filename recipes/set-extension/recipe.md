@@ -153,8 +153,12 @@ on the pages, not float above them.
 
 - **Moving shots**: export Blender's solved camera to puke too
   (`tools/blender/puke_export_camera.py`) for Cards, or the other way
-  round; render every frame, and VectorBlur the CG with Blender's own
-  motion blur off, or turn Blender's motion blur on.
+  round; render every frame, and either turn Blender's motion blur on,
+  or leave it off and blur the CG in puke: VectorBlur with the CG's Read
+  in both inputs (Set Up for puke turns on the Vector pass it reads).
+  Blurring in puke is quicker to change (the shutter is a parameter), but
+  the shadows in the light ratio stay sharp: for fast movement, use
+  Blender's motion blur.
 - **Building more of the set**: a CG wall or floor that replaces part
   of the plate is CG like any other; it goes in the CG collection, not
   the set.
