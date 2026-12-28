@@ -1,5 +1,6 @@
 // Tests for Read and Write. Run from the build directory (ctest does this).
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -269,6 +270,48 @@ static void testExtraChannels() {
     Image img = g_engine.render(check, {}, info.dataWindow);
     CHECK(img.pixel(7, 9)[img.channelIndex("Z")] == testValue(7, 9, 4, 3));
     CHECK(img.pixel(7, 9)[img.channelIndex("diffuse.B")] == testValue(7, 9, 7, 3));
+}
+
+static void testBlenderMultilayer() {
+    // Blender's multilayer EXRs name channels "<view layer>.<pass>.<channel>":
+    // the Combined pass reads as R, G, B and A, other passes by name (without
+    // the view layer, when there's only one).
+    auto channelsOf = [](const std::string& file, const std::vector<std::string>& names) {
+        test::ExrOptions o;
+        o.channels = names;
+        test::writeImage(tmp(file), o, [](int x, int y, int c) { return testValue(x, y, c, 5); });
+        Graph g;
+        auto& read = g.create<ReadNode>("Read1");
+        read.setParam("file", tmp(file));
+        read.setParam("colorspace", std::string("scene_linear"));
+        const ImageInfo info = g_engine.info(read, {});
+        const Image img = g_engine.render(read, {}, info.dataWindow);
+        return std::make_pair(info.channels, img);
+    };
+
+    const std::vector<std::string> one{"ViewLayer.Combined.R", "ViewLayer.Combined.G", "ViewLayer.Combined.B",
+                                       "ViewLayer.Combined.A", "ViewLayer.Shadow Catcher.R",
+                                       "ViewLayer.Shadow Catcher.G", "ViewLayer.Shadow Catcher.B"};
+    auto [names, img] = channelsOf("blender.exr", one);
+    for (const char* c : {"R", "G", "B", "A", "Shadow Catcher.R", "Shadow Catcher.G", "Shadow Catcher.B"})
+        CHECK(std::find(names.begin(), names.end(), c) != names.end());
+    CHECK(names.size() == 7);
+    // Each channel keeps its pixels: the file's k-th channel holds testValue(.., k, ..).
+    CHECK(img.pixel(3, 4)[img.channelIndex("A")] == testValue(3, 4, 3, 5));
+    CHECK(img.pixel(3, 4)[img.channelIndex("Shadow Catcher.G")] == testValue(3, 4, 5, 5));
+
+    // Two view layers: the first one's Combined (EXRs keep channels in
+    // alphabetical order, so Bg's) is RGBA; the rest keep their full names.
+    auto [two, img2] = channelsOf("blender2.exr", {"Fg.Combined.R", "Fg.Combined.G", "Fg.Combined.B", "Fg.Combined.A",
+                                                   "Bg.Combined.R", "Bg.Combined.G", "Bg.Combined.B", "Bg.Combined.A"});
+    for (const char* c : {"R", "G", "B", "A", "Fg.Combined.R", "Fg.Combined.A"})
+        CHECK(std::find(two.begin(), two.end(), c) != two.end());
+    (void)img2;
+
+    // Files with plain R, G and B keep their names.
+    auto [plain, img3] = channelsOf("plain.exr", {"R", "G", "B", "ViewLayer.Combined.R"});
+    CHECK(std::find(plain.begin(), plain.end(), "ViewLayer.Combined.R") != plain.end());
+    (void)img3;
 }
 
 static void testReadErrors() {
@@ -806,6 +849,7 @@ int main() {
         testRegionsAndRange();
         testTiledRead();
         testExtraChannels();
+        testBlenderMultilayer();
         testReadErrors();
         testDatatypes();
         testEmptyImage();

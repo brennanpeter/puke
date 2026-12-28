@@ -27,7 +27,13 @@ bool isImageFile(const std::string& path);
 //                                 sRGB, via the config's "matte_paint" role.
 //
 // Pixels are returned as float32, converted into the working space (the
-// config's scene_linear role; see ColorConfig).
+// config's scene_linear role; see ColorConfig). Only R, G and B are
+// converted; other channels (alpha, depth, render passes) are as stored.
+//
+// Blender's multilayer EXRs ("ViewLayer.Combined.R", "ViewLayer.Shadow
+// Catcher.R", ...) read with the Combined pass as R, G, B and A, and the
+// other passes without the view layer's name ("Shadow Catcher.R") when
+// there's only one view layer.
 class ReadNode : public Node {
 public:
     std::string description() const override {

@@ -38,8 +38,12 @@ def check_recipe(recipe, types, engine):
     reads = [n for n in graph.nodes if n.type == "Read"]
     check(reads, f"{recipe.name}: the example reads its footage")
     for r in reads:
-        check(str(r["file"]).startswith(f"../footage/{recipe.footage.shot}/"),
-              f"{recipe.name}: {r.name} reads the recipe's footage by a relative path")
+        # The shot's footage, or a file of the recipe's own (a render made by a
+        # script in its folder), both by relative paths.
+        f = str(r["file"])
+        own = "/" not in f and (recipe.example.parent / f).is_file()
+        check(f.startswith(f"../footage/{recipe.footage.shot}/") or own,
+              f"{recipe.name}: {r.name} reads the recipe's footage, or a file in its folder, by a relative path")
     check(recipe.checks, f"{recipe.name}: has checks")
     for c in recipe.checks:
         check(c.node in nodes, f"{recipe.name}: checked node {c.node} is in the example")

@@ -21,6 +21,7 @@ checks.
 | [Denoise and regrain](denoise-regrain/recipe.md) | Comp on a denoised plate, then put the plate's own grain back |
 | [Screen replacement in perspective](screen-replacement/recipe.md) | A picture pinned to a screen seen at an angle, tracked by four markers, with the plate's focus |
 | [Paint that follows skin](paint-that-follows/recipe.md) | A scar painted on one frame that bends and moves with a turning face, and takes the shot's light |
+| [Set extension with Blender](set-extension/recipe.md) | CG rendered in Blender standing in the filmed set, casting shadows on it and lit by its colors |
 
 ## The footage
 
@@ -58,7 +59,9 @@ checks every recipe, so follow the format:
   artist can find too: a clean patch of screen, the middle of a jacket.
 - **The example comp** reads its footage by a relative path,
   `../footage/<shot>/<shot>_#####.exr`, uses the shot's own frame
-  numbers, and uses every node type in `nodes`.
+  numbers, and uses every node type in `nodes`. It may also read a small
+  file kept in the recipe's folder (a CG render), with the script that
+  makes it.
 
 Write for an artist who knows the basics of compositing but not this
 effect, and for an assistant that will follow it on a different shot:
