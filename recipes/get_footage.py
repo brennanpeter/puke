@@ -20,7 +20,9 @@ import sys
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
+HERE = Path(__file__).resolve().parent
+# puke_recipes: in python/ in the source tree, lib/puke/python installed.
+sys.path[:0] = [str(HERE.parent / "python"), str(HERE.parents[2] / "lib" / "puke" / "python")]
 import puke_recipes  # noqa: E402
 
 SOURCE = "https://media.xiph.org/tearsofsteel/tearsofsteel-footage-exr/{shot}/linear_hd/{file}"

@@ -180,6 +180,7 @@ struct PyEngine {
 
 PYBIND11_MODULE(puke, m) {
     m.doc() = "puke: a node-based VFX compositor (Python bindings for the C++ library)";
+    m.attr("__version__") = PUKE_VERSION;
 
     py::register_exception<Error>(m, "Error");
 

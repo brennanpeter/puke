@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
-project(puke LANGUAGES CXX)
+project(puke VERSION 0.1.0 LANGUAGES CXX)
+include(GNUInstallDirs)
+
+# Installed programs find puke's own libraries next to them ($ORIGIN/../lib,
+# for bundles) and keep the paths of libraries found outside the system's
+# (OpenColorIO built into ~/.local, say).
+set(CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -107,6 +114,7 @@ endif()
 
 add_executable(puke_render tools/puke_render.cpp)
 target_link_libraries(puke_render PRIVATE puke_core)
+target_compile_definitions(puke_render PRIVATE PUKE_VERSION="${PROJECT_VERSION}")
 
 enable_testing()
 foreach(test read_write engine nodes more_nodes roto animation proxy cli golden project color ofx)
@@ -190,6 +198,7 @@ if(PUKE_GUI)
         endif()
         add_executable(puke_gui gui/main.cpp)
         target_link_libraries(puke_gui PRIVATE puke_gui_lib)
+        target_compile_definitions(puke_gui PRIVATE PUKE_VERSION="${PROJECT_VERSION}")
 
         add_executable(test_gui tests/test_gui.cpp)
         target_link_libraries(test_gui PRIVATE puke_gui_lib nlohmann_json::nlohmann_json)
@@ -237,6 +246,7 @@ if(PUKE_PYTHON)
             OUTPUT_NAME puke
             LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/python)
         target_link_libraries(puke_python PRIVATE puke_core)
+        target_compile_definitions(puke_python PRIVATE PUKE_VERSION="${PROJECT_VERSION}")
         if(NOT MSVC)
             target_compile_options(puke_python PRIVATE -Wall -Wextra -Wpedantic)
         endif()
@@ -274,4 +284,46 @@ if(PUKE_PYTHON)
     else()
         message(STATUS "Python module: skipped (needs pybind11 and Python development headers)")
     endif()
+endif()
+
+# --- Installing (cmake --install build --prefix DIR) ---
+#
+#   bin/                  puke_gui, puke_render, puke-mcp (the MCP server)
+#   lib/puke/python/      the Python module (import puke), the MCP server
+#                         and the recipe book's reader
+#   share/puke/recipes/   the recipe book (get_footage.py downloads its
+#                         footage next to it)
+#   share/puke/blender/   the Blender add-ons
+#   share/applications/, share/icons/   puke_gui's desktop entry and icon
+#
+# The Python files find each other, and the recipes, by these relative
+# places: keep them together.
+set(PUKE_INSTALL_PYTHONDIR lib/puke/python)
+install(TARGETS puke_render RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(TARGET puke_gui)
+    install(TARGETS puke_gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES packaging/puke.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES packaging/puke.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+endif()
+if(TARGET puke_python)
+    install(TARGETS puke_python LIBRARY DESTINATION ${PUKE_INSTALL_PYTHONDIR})
+    install(FILES python/puke_mcp.py python/puke_recipes.py DESTINATION ${PUKE_INSTALL_PYTHONDIR})
+    # puke-mcp runs the MCP server with the Python the module was built for
+    # (PUKE_PYTHON overrides it).
+    configure_file(packaging/puke-mcp.in ${CMAKE_CURRENT_BINARY_DIR}/puke-mcp @ONLY)
+    install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/puke-mcp DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+install(DIRECTORY recipes/ DESTINATION ${CMAKE_INSTALL_DATADIR}/puke/recipes
+        PATTERN footage EXCLUDE PATTERN __pycache__ EXCLUDE)
+install(FILES tools/blender/puke_export_camera.py tools/blender/puke_set_extension.py
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/puke/blender)
+install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+
+# Installs into a temporary folder and runs what's installed from there.
+if(TARGET puke_python)
+    add_test(NAME install
+             COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_install.py
+                     ${CMAKE_COMMAND} ${CMAKE_CURRENT_BINARY_DIR}
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    set_tests_properties(install PROPERTIES ENVIRONMENT "OCIO=;PYTHONPATH=;QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
 endif()

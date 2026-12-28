@@ -34,7 +34,8 @@ void usage() {
     std::fprintf(stderr,
                  "usage: puke_render <project.puke> [--frames A-B] [--threads N] [--write NAME]...\n"
                  "       puke_render <input> <output> [--frames A-B] [--threads N]\n"
-                 "                   [--datatype half|float|uint8|uint16] [--compression NAME]\n");
+                 "                   [--datatype half|float|uint8|uint16] [--compression NAME]\n"
+                 "       puke_render --version\n");
 }
 
 bool parseRange(const std::string& s, int& first, int& last) {
@@ -109,6 +110,10 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
+        if (arg == "--version") {
+            std::printf("puke_render %s\n", PUKE_VERSION);
+            return 0;
+        }
         const bool hasValue = i + 1 < argc;
         if (arg.rfind("--", 0) != 0) {
             positional.push_back(arg);
