@@ -3,15 +3,24 @@
 //   puke_gui [--listen] [project.puke]
 //
 // --listen: let AI assistants connect (Assistant menu), through puke's MCP
-// server: python/puke_mcp.py --gui.
+// server: python/puke_mcp.py --gui (puke-mcp --gui, installed).
+// --version: print the version and stop.
 
 #include <QApplication>
+#include <cstdio>
+#include <cstring>
 
 #include "MainWindow.h"
 
 int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i)
+        if (std::strcmp(argv[i], "--version") == 0) {  // before Qt, which needs a display
+            std::printf("puke_gui %s\n", PUKE_VERSION);
+            return 0;
+        }
     QApplication app(argc, argv);
     QApplication::setApplicationName("puke");
+    QApplication::setApplicationVersion(PUKE_VERSION);
 
     pukegui::applyTheme();
 

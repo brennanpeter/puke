@@ -1,0 +1,5 @@
+#!/bin/sh
+# puke's MCP server, for AI assistants: puke-mcp (a project of its own) or
+# puke-mcp --gui (the project open in puke_gui). See puke_mcp.py --help.
+here=$(dirname "$(readlink -f "$0")")
+exec "${PUKE_PYTHON:-@Python_EXECUTABLE@}" "$here/../lib/puke/python/puke_mcp.py" "$@"

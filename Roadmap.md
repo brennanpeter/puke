@@ -255,6 +255,13 @@ In planned order. Items further down are less settled.
 ### 2. Packaging
 - Install rules, and a pip-installable Python module, then downloadable
   builds: junior artists won't build from source.
+- Done: install rules (`cmake --install`): the programs, `puke-mcp`, the
+  Python module, the recipe book and Blender add-ons, a desktop entry
+  and icon, and `--version` (0.1.0); the `install` test installs into a
+  temporary folder and runs it all from there.
+- Next: a Linux AppImage (puke_gui and puke_render with their libraries;
+  the recipe book needs a writable place for its footage, as an
+  AppImage is read-only), then the pip-installable module.
 
 ### 3. Grain
 - Done: **AddGrain** (size and intensity per channel, a brightness

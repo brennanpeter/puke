@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=puke
+GenericName=Compositor
+Comment=Node-based compositing for visual effects
+Exec=puke_gui %f
+Icon=puke
+Terminal=false
+Categories=AudioVideo;Video;

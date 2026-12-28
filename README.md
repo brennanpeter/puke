@@ -127,10 +127,33 @@ A module built for Anaconda's Python loads Anaconda's copies of system
 libraries (Pango, for one), which clash with the ones OpenImageIO needs.
 
 The GUI and the Python module are built when their libraries are found.
-To skip them, pass `-DCOMP_GUI=OFF` or `-DCOMP_PYTHON=OFF`.
+To skip them, pass `-DPUKE_GUI=OFF` or `-DPUKE_PYTHON=OFF`.
 
 So far puke is built and tested on Linux: Ubuntu 24.04, and 22.04 with the notes above. The OFX test plugins are built
 on Linux only.
+
+### Installing
+
+```sh
+cmake --install build --prefix ~/.local
+```
+
+puts puke where your desktop and shell find it, without touching the
+rest of the system (any prefix works; `/usr/local` needs `sudo`):
+
+| Where | What |
+| --- | --- |
+| `bin/` | `puke_gui`, `puke_render`, and `puke-mcp` (the MCP server) |
+| `lib/puke/python/` | the Python module, the MCP server and the recipe reader |
+| `share/puke/recipes/` | the recipe book; `get_footage.py` there downloads its footage next to it |
+| `share/puke/blender/` | the Blender add-ons |
+| `share/applications/`, `share/icons/` | puke_gui's menu entry and icon |
+
+Keep the installed folders together: the Python files find each other
+and the recipes by where they are. To `import puke` from your own
+scripts, add `<prefix>/lib/puke/python` to `PYTHONPATH`. `puke-mcp` runs
+with the Python puke was built for (set `PUKE_PYTHON` to use another of
+the same version).
 
 ## Using it
 
@@ -208,7 +231,8 @@ build/puke_render plates/shot.####.exr out/shot.####.exr --frames 1001-1100 --co
 
 ### Python
 
-The module is built into `build/python`:
+The module is built into `build/python` (installed, into
+`<prefix>/lib/puke/python`):
 
 ```sh
 PYTHONPATH=build/python python3
@@ -243,11 +267,14 @@ builds effects the tested way and checks the result against the
 recipe's numbers.
 
 It needs the MCP Python SDK (`pip install mcp`; versions 1.x and 2.x both
-work). Then, for Claude Code:
+work). Then, for Claude Code, with puke installed:
 
 ```sh
-claude mcp add puke -- python3 /path/to/puke/python/puke_mcp.py --root ~/shots
+claude mcp add puke -- puke-mcp --root ~/shots
 ```
+
+or from the source tree, `python3 /path/to/puke/python/puke_mcp.py`
+in place of `puke-mcp`.
 
 `--root` is a folder the assistant may use (repeat it for more; the
 default is the folder it starts in). It can't read or write files
@@ -259,7 +286,7 @@ script isn't next to puke's `build` folder, set `PYTHONPATH` to
 the project open in puke_gui instead of one of its own:
 
 ```sh
-claude mcp add puke -- python3 /path/to/puke/python/puke_mcp.py --gui --root ~/shots
+claude mcp add puke -- puke-mcp --gui --root ~/shots
 ```
 
 Then turn on **Assistant > Listen for AI assistants** in puke_gui (or
@@ -288,6 +315,7 @@ puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server for AI assistants |
 | `recipes/` | the recipe book and its example comps (`python/puke_recipes.py` reads it) |
+| `packaging/` | what installing needs besides the build: the desktop entry, icon and `puke-mcp` |
 | `tests/` | tests, golden images and OFX test plugins |
 | `third_party/openfx/` | the OpenFX headers |
 

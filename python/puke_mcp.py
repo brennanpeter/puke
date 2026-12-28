@@ -21,13 +21,17 @@ Two ways to run it:
 refused: in Read and Write nodes' files, and in loading, saving and
 listing.
 
-Claude Code:
+Claude Code, with puke installed (puke-mcp runs this file):
+
+    claude mcp add puke -- puke-mcp --gui --root ~/shots
+
+or from the source tree:
 
     claude mcp add puke -- python3 /path/to/puke/python/puke_mcp.py --gui --root ~/shots
 
-The `puke` module must be importable: set PYTHONPATH to puke's
-build/python folder, or leave it, if this file is still in puke's source
-tree next to a build/ folder.
+The `puke` module must be importable: it is, installed (it's next to this
+file) or in the source tree next to a build/ folder; otherwise set
+PYTHONPATH to the folder it's in.
 """
 
 from __future__ import annotations

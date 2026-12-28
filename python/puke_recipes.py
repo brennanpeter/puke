@@ -19,7 +19,17 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-RECIPES_DIR = Path(__file__).resolve().parent.parent / "recipes"
+def _recipes_dir() -> Path:
+    """recipes/ in the source tree, or share/puke/recipes where puke is
+    installed (this file in <prefix>/lib/puke/python)."""
+    here = Path(__file__).resolve().parent
+    for candidate in (here.parent / "recipes", here.parents[2] / "share" / "puke" / "recipes"):
+        if candidate.is_dir():
+            return candidate
+    return here.parent / "recipes"
+
+
+RECIPES_DIR = _recipes_dir()
 FOOTAGE_DIR = RECIPES_DIR / "footage"
 
 FRONT_MATTER = ("title", "summary", "nodes", "footage")

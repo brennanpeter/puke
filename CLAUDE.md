@@ -67,13 +67,14 @@ Keep the code building on all of these:
 
 ## Tests
 
-`ctest` runs 18 suites: C++ ones (`tests/test_*.cpp`, using `CHECK` from
+`ctest` runs 19 suites: C++ ones (`tests/test_*.cpp`, using `CHECK` from
 `tests/TestUtil.h`), golden images, the CLI, Python, the MCP server
 through a real MCP client (`test_mcp.py`), the MCP server live in a
-real offscreen puke_gui (`test_mcp_gui.py`), and the recipe book
+real offscreen puke_gui (`test_mcp_gui.py`), the recipe book
 (`test_recipes.py`: each example comp measured against its recipe's
 checks; skipped per recipe without its footage, from
-`recipes/get_footage.py`).
+`recipes/get_footage.py`), and installing (`test_install.py`: `cmake
+--install` into a temporary folder, everything run from there).
 
 - GUI tests run with `QT_QPA_PLATFORM=offscreen`; `overlay_gl` needs
   OpenGL, so it runs under `xvfb-run`.
