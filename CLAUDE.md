@@ -101,7 +101,7 @@ checks; skipped per recipe without its footage, from
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server: tools on top of a backend (its own project, or puke_gui's) |
 | `recipes/` | the recipe book (format in `recipes/README.md`, read by `python/puke_recipes.py`) |
-| `packaging/`, `pyproject.toml` | installing and bundling: the desktop entry, icon and `puke-mcp` launcher, the AppImage (`appimage.sh`) and wheel (`wheel.sh`) scripts, the libraries built for them (`deps.sh`), and pip's build |
+| `packaging/`, `pyproject.toml` | installing and bundling: the desktop entry, the logo (`puke-logo.png`, Peter's) and the icons `make_icons.py` makes from it, the `puke-mcp` launcher, the AppImage (`appimage.sh`) and wheel (`wheel.sh`) scripts, the libraries built for them (`deps.sh`), and pip's build |
 | `tests/` | tests, golden images, OFX test plugins |
 | `third_party/openfx/` | OpenFX headers (their own license) |
 

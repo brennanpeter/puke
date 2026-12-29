@@ -378,7 +378,7 @@ puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server for AI assistants |
 | `recipes/` | the recipe book and its example comps (`python/puke_recipes.py` reads it) |
-| `packaging/` | what installing needs besides the build (the desktop entry, icon and `puke-mcp`), and the scripts that build the AppImage, the wheel and their libraries |
+| `packaging/` | what installing needs besides the build (the desktop entry, the logo and the icons made from it by `make_icons.py`, and `puke-mcp`), and the scripts that build the AppImage, the wheel and their libraries |
 | `tests/` | tests, golden images and OFX test plugins |
 | `third_party/openfx/` | the OpenFX headers |
 
