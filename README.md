@@ -217,6 +217,27 @@ newer, for the same Python version):
 It's 17 MB with the libraries built by `packaging/deps.sh` (113 MB
 with Ubuntu's, over PyPI's 100 MB limit).
 
+### Releases
+
+`.github/workflows/release.yml` builds the downloads on GitHub: the
+AppImage (on Ubuntu 22.04) and a wheel for each Python version from 3.10
+to 3.14 (with cibuildwheel, settings in `pyproject.toml`, in a
+manylinux_2_28 container, so they install on glibc 2.28 and newer:
+Ubuntu 20.04, Debian 10, RHEL 8 and later). Each is tried before it's
+kept: the AppImage renders a file; each wheel, installed, passes the MCP
+client test.
+
+To release: set the version in `CMakeLists.txt` (`project(puke VERSION
+...)`), merge, then tag that commit and push the tag:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The workflow makes a draft release with the files attached, to check
+and publish on GitHub's Releases page. "Run workflow" on the Actions tab
+builds them without a release, to download from the run's page.
+
 ## Using it
 
 ### The GUI
@@ -378,6 +399,7 @@ puke loads OFX plugins from the directories in `$OFX_PLUGIN_PATH` and from
 | `python/module.cpp` | the Python bindings |
 | `python/puke_mcp.py` | the MCP server for AI assistants |
 | `recipes/` | the recipe book and its example comps (`python/puke_recipes.py` reads it) |
+| `.github/workflows/` | the release builds |
 | `packaging/` | what installing needs besides the build (the desktop entry, the logo and the icons made from it by `make_icons.py`, and `puke-mcp`), and the scripts that build the AppImage, the wheel and their libraries |
 | `tests/` | tests, golden images and OFX test plugins |
 | `third_party/openfx/` | the OpenFX headers |

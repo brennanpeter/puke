@@ -1,0 +1,97 @@
+# Builds puke's downloads: the AppImage (puke_gui and puke_render) and a
+# wheel per Python version (the module, MCP server and recipe book).
+#
+# - Pushing a tag like v0.1.0 builds them and makes a draft GitHub release
+#   with them attached; check it over and publish it on GitHub. The tag
+#   must match the version in CMakeLists.txt.
+# - "Run workflow" on the Actions tab only builds them: download them from
+#   the run's page (Artifacts) to try them.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: Wheels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Settings in pyproject.toml ([tool.cibuildwheel]): a manylinux_2_28
+      # container, the libraries from packaging/deps.sh, and the MCP
+      # client test on each installed wheel.
+      - uses: pypa/cibuildwheel@v4.4.0
+        with:
+          output-dir: dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels
+          path: dist/*.whl
+          if-no-files-found: error
+
+  appimage:
+    name: AppImage
+    # The oldest Ubuntu GitHub offers: the AppImage runs on systems with a
+    # C library as new as the one it's built on, or newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build tools and Qt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential ninja-build zlib1g-dev \
+              qt6-base-dev qt6-base-dev-tools libqt6opengl6-dev libgl-dev
+      # The libraries, built for puke; rebuilt when deps.sh changes.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            build-deps/prefix
+            build-deps/build/*.done
+          key: deps-${{ runner.os }}-ubuntu-22.04-${{ hashFiles('packaging/deps.sh') }}
+      - name: Build the libraries
+        run: packaging/deps.sh
+      - name: Build the AppImage
+        run: CMAKE_ARGS=-DCMAKE_PREFIX_PATH=$PWD/build-deps/prefix packaging/appimage.sh
+      - name: Try it
+        run: |
+          app=$(ls build-appimage/puke-*-x86_64.AppImage)
+          "$app" --version
+          "$app" render tests/golden/grade.exr "$RUNNER_TEMP/out.exr"
+          test -s "$RUNNER_TEMP/out.exr"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appimage
+          path: build-appimage/puke-*-x86_64.AppImage
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [wheels, appimage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag matches the version
+        run: |
+          version=$(sed -n 's/^project(puke VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+              echo "::error::tag $GITHUB_REF_NAME doesn't match CMakeLists.txt's version $version"
+              exit 1
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --generate-notes \
+              --title "puke ${GITHUB_REF_NAME#v}"
