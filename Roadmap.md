@@ -168,7 +168,11 @@ Key decisions:
   - **OFX 1.5 Draw suite** (see above).
   - The viewer caches the range's frames ahead in the background,
     and an edit drops only the cached frames it changes (each is kept with
-    the engine's render key, `Engine::renderKey`).
+    the engine's render key, `Engine::renderKey`). It keeps only their
+    pictures (the working-space pixels, three times the size, come from
+    rendering a frame again once you stop on it), up to a quarter of the
+    computer's memory: a 1280x1080 shot of 189 frames fits whole, where
+    before about 47 frames did.
   - **OFX parameter interacts** (`ParamInteract`): a plugin's own
     control for a parameter, in the properties panel instead of the usual
     one. Drawn offscreen with OpenGL at the plugin's preferred size; pen,

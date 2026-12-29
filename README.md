@@ -64,7 +64,7 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   - Colors picked from the viewer into a parameter (a pixel, or a box's
     average), such as the Keyer's screen color.
   - Proxy resolution.
-  - Playback with a frame cache.
+  - Playback with a frame cache (up to a quarter of the computer's memory).
   - Rendering of Write nodes.
 - **AI assistants**: an MCP server, so an assistant like Claude can build,
   look at and render comps with you, on its own or live in the GUI.

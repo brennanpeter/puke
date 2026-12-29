@@ -15,6 +15,12 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 #include <cmath>
 #include <utility>
 
@@ -34,6 +40,21 @@ namespace {
 
 // Working-space pixels -> an 8-bit image for the screen (puke::toDisplay8:
 // channels, exposure, then the OCIO display and view).
+// The frame cache's default limit: a quarter of the computer's memory, at
+// least 1 GB.
+std::size_t defaultCacheLimit() {
+    std::size_t total = 0;
+#ifdef _WIN32
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof(m);
+    if (GlobalMemoryStatusEx(&m)) total = static_cast<std::size_t>(m.ullTotalPhys);
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES), pageSize = sysconf(_SC_PAGE_SIZE);
+    if (pages > 0 && pageSize > 0) total = static_cast<std::size_t>(pages) * static_cast<std::size_t>(pageSize);
+#endif
+    return std::max(total / 4, std::size_t(1) << 30);
+}
+
 QImage toDisplay(const puke::Image& working, const ViewRequest& req) {
     puke::DisplaySettings s;
     s.display = req.display;
@@ -453,7 +474,7 @@ void ViewerCanvas::keyPressEvent(QKeyEvent* e) {
 
 // ================================================================ panel
 
-Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
+Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc), cacheLimit_(defaultCacheLimit()) {
     setObjectName("viewer");
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -630,6 +651,13 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc) {
     aheadTimer_ = new QTimer(this);
     aheadTimer_->setSingleShot(true);
     connect(aheadTimer_, &QTimer::timeout, this, &Viewer::fillAhead);
+    exactTimer_ = new QTimer(this);
+    exactTimer_->setSingleShot(true);
+    exactTimer_->setInterval(150);  // longer than a frame at any playback speed
+    connect(exactTimer_, &QTimer::timeout, this, [this] {
+        const ViewResult& r = canvas_->result();
+        if (!busy() && doc_.viewed() && !r.working && r.error.isEmpty()) render();
+    });
     roiTimer_ = new QTimer(this);
     roiTimer_->setSingleShot(true);
     roiTimer_->setInterval(30);
@@ -845,13 +873,21 @@ void Viewer::showFrame() {
     ++serial_;  // drop anything still on its way
     shown_ = serial_;
     lru_.splice(lru_.end(), lru_, it->second.lru);
-    canvas_->setResult(it->second.result);
+    // The same picture as on screen (after an edit that didn't change it):
+    // keep the working-space pixels it already has.
+    ViewResult shown = it->second.result;
+    const ViewResult& now = canvas_->result();
+    if (now.working && now.key == shown.key && now.region == shown.region && now.scale == shown.scale)
+        shown.working = now.working;
+    canvas_->setResult(shown);
+    if (!shown.working) exactTimer_->start();
     emit renderFinished(true);
     if (cacheAhead_ && !aheadTimer_->isActive()) aheadTimer_->start(0);
 }
 
 void Viewer::render() {
     ++serial_;
+    exactTimer_->stop();
     if (!doc_.viewed()) {
         shown_ = serial_;
         canvas_->setResult(ViewResult{});
@@ -933,9 +969,7 @@ void Viewer::clearCache() {
 
 void Viewer::addToCache(const ViewResult& r) {
     const int frame = static_cast<int>(r.frame);
-    std::size_t bytes = static_cast<std::size_t>(r.image.sizeInBytes());
-    if (r.working)
-        bytes += static_cast<std::size_t>(r.working->region().area()) * r.working->numChannels() * sizeof(float);
+    const std::size_t bytes = static_cast<std::size_t>(r.image.sizeInBytes());
     if (bytes > cacheLimit_) return;
     if (auto it = cache_.find(frame); it != cache_.end()) {
         cacheBytes_ -= it->second.bytes;
@@ -949,7 +983,9 @@ void Viewer::addToCache(const ViewResult& r) {
         lru_.pop_front();
     }
     lru_.push_back(frame);
-    cache_[frame] = Cached{r, bytes, std::prev(lru_.end())};
+    ViewResult kept = r;
+    kept.working.reset();  // the picture only (see Viewer)
+    cache_[frame] = Cached{std::move(kept), bytes, std::prev(lru_.end())};
     cacheBytes_ += bytes;
     lastBytes_ = bytes;
     failed_.erase(frame);
