@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds the libraries puke needs (OpenImageIO, OpenColorIO, OpenCV) from
+# Builds the libraries puke needs (OpenImageIO, OpenColorIO, OpenCV, and
+# nlohmann_json, the one puke builds with but doesn't ship) from
 # source, with only the parts puke uses, into one folder. The AppImage and
 # the wheel bundle whatever libraries puke links to, and a distribution's
 # OpenImageIO and OpenCV bring in video codecs, GDAL, MySQL and more.
@@ -16,9 +17,9 @@
 # them.
 #
 # Sources are downloaded once into build-deps/src, the versions below,
-# checked against their SHA-256 sums. Needs Ninja, a C++17 compiler, curl
-# and zlib's headers; with CMake older than 3.23, it installs a newer one
-# from PyPI into build-deps/tools. Each library is built once: delete its
+# checked against their SHA-256 sums. Needs a C++17 compiler, curl, zlib's
+# headers and Python (PYTHON, default python3): with CMake older than 3.23,
+# or no Ninja, it installs them from PyPI into build-deps/tools. Each library is built once: delete its
 # build-deps/build/NAME.done to build it again.
 set -eu
 
@@ -33,6 +34,7 @@ LIBRAW="https://github.com/LibRaw/LibRaw/archive/refs/tags/0.22.3.tar.gz 7edf96c
 LIBRAW_CMAKE="https://github.com/LibRaw/LibRaw-cmake/archive/eb98e4325aef2ce85d2eb031c2ff18640ca616d3.tar.gz 3cd218bf6d1254de86e27269541277fbfc5bae57a9002ce0b46fbe2a97088b43"
 OCIO="https://github.com/AcademySoftwareFoundation/OpenColorIO/archive/refs/tags/v2.5.2.tar.gz 722601e01b78b7a12da4829cb450674935f404b0e508f3f20046fa77570e3272"
 OIIO="https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/refs/tags/v3.2.3.0.tar.gz c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e"
+JSON="https://github.com/nlohmann/json/archive/refs/tags/v3.12.0.tar.gz 4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187"
 OPENCV="https://github.com/opencv/opencv/archive/refs/tags/4.14.0.tar.gz ee8fb9b30eb60850431b4656447080e3737b56e45719c92b67f245950609f86e"
 
 src=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,9 +44,16 @@ work="$src/build-deps"
 mkdir -p "$work/src" "$work/build"
 
 # OpenImageIO needs CMake 3.23.
-cmake_version=$(cmake --version | sed -n 's/^cmake version //p')
-if [ "$(printf '%s\n' 3.23 "$cmake_version" | sort -V | head -1)" != 3.23 ]; then
-    [ -x "$work/tools/bin/cmake" ] || python3 -m pip install --quiet --target "$work/tools" "cmake>=3.23,<4"
+python=${PYTHON:-python3}
+tools=""
+cmake_version=$(cmake --version 2>/dev/null | sed -n 's/^cmake version //p')
+if [ "$(printf '%s\n' 3.23 "${cmake_version:-0}" | sort -V | head -1)" != 3.23 ]; then
+    tools="$tools cmake>=3.23,<4"
+fi
+command -v ninja >/dev/null || tools="$tools ninja"
+if [ -n "$tools" ]; then
+    # shellcheck disable=SC2086
+    "$python" -m pip install --quiet --upgrade --target "$work/tools" $tools
     export PATH="$work/tools/bin:$PATH" PYTHONPATH="$work/tools${PYTHONPATH:+:$PYTHONPATH}"
 fi
 
@@ -86,6 +95,7 @@ build() {  # name "url sha256" [cmake options...]
     touch "$work/build/$name.done"
 }
 
+build json "$JSON" -DJSON_BuildTests=OFF -DJSON_Install=ON
 build imath "$IMATH"
 build openexr "$OPENEXR" \
     -DOPENEXR_BUILD_TOOLS=OFF -DOPENEXR_BUILD_EXAMPLES=OFF -DOPENEXR_INSTALL_DOCS=OFF \

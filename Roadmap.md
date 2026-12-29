@@ -284,9 +284,13 @@ In planned order. Items further down are less settled.
   AppImage went from 117 MB to 43, the wheel from 113 MB to 17 (six
   libraries instead of 240). The suite, the recipes and a camera raw
   read gave the same results as on Ubuntu's libraries.
-- Next: building the AppImage and wheels (one per Python version) on
-  GitHub for releases, on the oldest system they're for, and trying
-  them on a clean one. Published on PyPI as puke-vfx.
+- Done: release builds on GitHub (`.github/workflows/release.yml`): the
+  AppImage on Ubuntu 22.04, and wheels for Python 3.10 to 3.14 with
+  cibuildwheel in a manylinux_2_28 container, each tried once built;
+  a tag (v0.1.0) makes a draft release with them attached.
+- Next: publishing the wheels on PyPI as puke-vfx (trusted publishing
+  from the workflow, once set up on PyPI), and trying the downloads on
+  a clean system.
 
 ### 3. Grain
 - Done: **AddGrain** (size and intensity per channel, a brightness

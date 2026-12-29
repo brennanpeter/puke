@@ -256,7 +256,12 @@ option(PUKE_PYTHON "Build the Python module, if pybind11 is available" ON)
 if(PUKE_PYTHON)
     find_package(Python 3.8 COMPONENTS Interpreter Development.Module)
     set(PYBIND11_FINDPYTHON ON)
-    find_package(pybind11 2.6 CONFIG QUIET)
+    # pybind11 from pip (pip's own build installs it so) says where it is.
+    if(Python_FOUND)
+        execute_process(COMMAND ${Python_EXECUTABLE} -m pybind11 --cmakedir
+                        OUTPUT_VARIABLE pybind11_hint OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
+    find_package(pybind11 2.6 CONFIG QUIET HINTS ${pybind11_hint})
     if(Python_FOUND AND pybind11_FOUND)
         pybind11_add_module(puke_python python/module.cpp)
         set_target_properties(puke_python PROPERTIES
