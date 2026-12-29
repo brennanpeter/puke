@@ -197,8 +197,12 @@ private:
 // Shows the document's current frame of its viewed node, re-rendering
 // whenever the document says something changed.
 //
-// Frames it has shown are kept (up to a memory limit), so going back to
-// one, or playing a range a second time, is instant. Each is kept with a
+// Frames it has shown are kept (up to a memory limit, a quarter of the
+// computer's memory by default), so going back to one, or playing a range
+// a second time, is instant. Only their pictures are kept, not their
+// working-space pixels (three times the size, for the pixel readout and
+// color picking): showing a kept frame and staying on it renders it again
+// for those, which the engine's tile cache makes quick. Each is kept with a
 // key: the engine's render key for the viewed node at that frame, plus the
 // viewer's display settings. After an edit only the frames whose key
 // changed are dropped: editing a node that doesn't feed the viewed one
@@ -223,6 +227,7 @@ public:
     bool isCached(int frame) const { return cache_.count(frame) > 0; }
     std::vector<int> cachedFrames() const;
     void setCacheLimit(std::size_t bytes);
+    std::size_t cacheLimit() const { return cacheLimit_; }
     // The display, view, exposure and channel it's showing with.
     puke::DisplaySettings displaySettings() const;
     bool cacheAhead() const { return cacheAhead_; }
@@ -282,13 +287,16 @@ private:
     };
     std::map<int, Cached> cache_;
     std::list<int> lru_;  // least recently shown first
-    std::size_t cacheBytes_ = 0, cacheLimit_ = std::size_t(1) << 30;
+    std::size_t cacheBytes_ = 0, cacheLimit_;
     std::size_t lastBytes_ = 0;  // the size of the latest frame cached
     bool cacheAhead_ = true;
     std::optional<int> backgroundFrame_;
     int backgroundRequests_ = 0;  // asked for in the background, not back yet
     std::map<int, std::uint64_t> failed_;  // frames whose render failed, by key: not tried again
     QTimer* aheadTimer_;
+    // After showing a kept frame: render it again for its working-space
+    // pixels, if it's still on screen (not while playing).
+    QTimer* exactTimer_;
     // The worker's newest result waits here for the GUI thread. A plain
     // mutex (not just Qt's event queue) guards the hand-over, so race
     // checkers can see it.

@@ -117,7 +117,13 @@ T* paramWidget(MainWindow& w, const char* param, int n = 0) {
     return n < all.size() ? all[n] : nullptr;
 }
 
-float viewerPixel(Viewer& v, int x, int y, int c) { return v.canvas()->result().working->at(x, y, c); }
+// A pixel's working-space value in the viewer. A frame shown from the cache
+// gets those values a moment later (only pictures are cached): wait for them.
+float viewerPixel(Viewer& v, int x, int y, int c) {
+    waitFor([&] { return v.canvas()->result().working != nullptr; });
+    const auto& w = v.canvas()->result().working;
+    return w ? w->at(x, y, c) : std::nanf("");
+}
 
 float plate(int x, int y, int c) { return c == 3 ? 1.0f : 0.004f * x + 0.006f * y + 0.2f * c; }
 
@@ -482,10 +488,28 @@ int main(int argc, char** argv) {
             CHECK(waitFor([&] { return !viewer.busy(); }));
             CHECK((viewer.cachedFrames() == std::vector<int>{1001, 1002, 1003}));
 
-            // A cached frame shows at once, with its own pixels.
+            // A cached frame shows at once: its picture. Only pictures are
+            // cached, so its working-space pixels (for the readout) come
+            // from rendering it again, once it stays on screen.
             doc.setFrame(1003);
-            CHECK(!viewer.busy());
+            CHECK(!viewer.busy() && !viewer.canvas()->result().image.isNull());
+            CHECK(!viewer.canvas()->result().working);
             CHECK(std::fabs(viewerPixel(viewer, 5, 5, 0) - 0.3f) < 1e-6f);
+            CHECK(viewer.isCached(1003));
+            // Not while playing: frames that follow each other quickly
+            // aren't rendered again.
+            {
+                int renders = 0;
+                auto counting = QObject::connect(&viewer, &Viewer::renderFinished, [&] { ++renders; });
+                for (int f : {1001, 1002, 1003, 1001, 1002, 1003}) {
+                    doc.setFrame(f);
+                    runEventsFor(40);  // 25 fps
+                }
+                const int whilePlaying = renders;
+                CHECK(whilePlaying == 6);  // each shown from the cache, none rendered
+                CHECK(waitFor([&] { return viewer.canvas()->result().working != nullptr; }));  // stopped: rendered
+                QObject::disconnect(counting);
+            }
             tl.step(1);  // wraps
             CHECK(doc.frame() == 1001 && !viewer.busy());
             tl.step(-1);
@@ -575,14 +599,18 @@ int main(int argc, char** argv) {
             doc.setFrame(1003);
             CHECK(waitFor([&] { return !viewer.busy(); }));
 
+            // The cache's default limit: a quarter of the computer's memory,
+            // at least 1 GB.
+            CHECK(viewer.cacheLimit() >= (std::size_t(1) << 30));
             // A tiny cache limit keeps only the most recent frames.
-            viewer.setCacheLimit(2 * 160 * 90 * (4 + 4 * sizeof(float)) + 1000);  // about two frames
+            const std::size_t defaultLimit = viewer.cacheLimit();
+            viewer.setCacheLimit(2 * 160 * 90 * 4 + 1000);  // about two frames' pictures (32-bit pixels)
             for (int f : {1001, 1002, 1003}) {
                 doc.setFrame(f);
                 CHECK(waitFor([&] { return !viewer.busy(); }));
             }
             CHECK((viewer.cachedFrames() == std::vector<int>{1002, 1003}));
-            viewer.setCacheLimit(std::size_t(1) << 30);
+            viewer.setCacheLimit(defaultLimit);
 
             // Saved and loaded with the project; a loaded project starts at
             // its first frame.
