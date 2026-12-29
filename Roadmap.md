@@ -259,6 +259,11 @@ In planned order. Items further down are less settled.
   Python module, the recipe book and Blender add-ons, a desktop entry
   and icon, and `--version` (0.1.0); the `install` test installs into a
   temporary folder and runs it all from there.
+- Done: puke's logo, drawn by Peter in Grease Pencil
+  (`packaging/puke-logo.png`), as the menu entry's, the AppImage's and
+  puke_gui's window icon, in sizes from 16 to 512 pixels
+  (`packaging/make_icons.py`, which also makes its fills solid so it
+  stays clear on dark panels).
 - Done: a Linux AppImage (`packaging/appimage.sh`, with linuxdeploy):
   puke_gui and puke_render with their libraries, about 120 MB, for
   systems as new as the one it's built on. Its render matched the

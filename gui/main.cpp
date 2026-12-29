@@ -7,6 +7,7 @@
 // --version: print the version and stop.
 
 #include <QApplication>
+#include <QIcon>
 #include <cstdio>
 #include <cstring>
 
@@ -21,6 +22,12 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QApplication::setApplicationName("puke");
     QApplication::setApplicationVersion(PUKE_VERSION);
+    // Wayland matches windows to puke.desktop (and its icon) by this name.
+    QGuiApplication::setDesktopFileName("puke");
+    QIcon icon;
+    for (int size : {16, 24, 32, 48, 64, 128, 256, 512})
+        icon.addFile(QString(":/icons/%1.png").arg(size), QSize(size, size));
+    QApplication::setWindowIcon(icon);
 
     pukegui::applyTheme();
 

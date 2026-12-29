@@ -51,7 +51,7 @@ def main():
         if (build / "puke_gui").exists():
             check((prefix / "bin/puke_gui").is_file(), "puke_gui is installed")
             check((prefix / "share/applications/puke.desktop").is_file(), "its desktop entry")
-            check((prefix / "share/icons/hicolor/scalable/apps/puke.svg").is_file(), "its icon")
+            check(all((prefix / f"share/icons/hicolor/{s}x{s}/apps/puke.png").is_file() for s in (16, 32, 48, 256, 512)), "its icons")
             r = run([prefix / "bin/puke_gui", "--version"])
             check(r.returncode == 0 and r.stdout.strip() == f"puke_gui {version}", f"puke_gui --version: {r.stdout}")
 

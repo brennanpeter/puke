@@ -53,7 +53,7 @@ cd "$work"
 linuxdeploy-x86_64.AppImage --appdir AppDir \
     --executable AppDir/usr/bin/puke_render \
     --desktop-file AppDir/usr/share/applications/puke.desktop \
-    --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/puke.svg \
+    --icon-file AppDir/usr/share/icons/hicolor/512x512/apps/puke.png \
     --custom-apprun "$src/packaging/AppRun" \
     --plugin qt --output appimage
 echo "built: $(ls "$work"/puke-*.AppImage)"
