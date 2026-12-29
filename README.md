@@ -59,7 +59,8 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   - CornerPin corners dragged in the viewer.
   - Tracking in the viewer: place a Tracker's points (up to four) and
     their pattern and search squares, or a PlanarTracker's four corners
-    round a flat surface, then track forwards or backwards, with Stop;
+    round a flat surface (with a matte of anything passing in front),
+    then track forwards or backwards, with Stop;
     make a CornerPin that follows four tracks or the corners.
   - Colors picked from the viewer into a parameter (a pixel, or a box's
     average), such as the Keyer's screen color.

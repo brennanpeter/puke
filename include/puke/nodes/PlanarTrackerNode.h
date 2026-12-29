@@ -16,6 +16,11 @@ namespace puke {
 // ones whose corners can't be tracked themselves (off the frame, or in
 // front of something else).
 //
+// Input 1 (optional, "matte"): what passes in front of the surface (a
+// person, a hand), as alpha, for instance a Roto. Wherever its alpha is
+// 0.5 or more on a frame, those pixels are left out of the match, so the
+// surface is followed by what can still be seen of it.
+//
 // It passes its input through untouched. trackFrames() keys the corners;
 // puke_gui (the viewer's Track buttons), Python (Node.track) and the MCP
 // server's `track` tool run it, and cornerPinFromTracker() makes a
@@ -43,20 +48,24 @@ class PlanarTrackerNode : public TrackingNode {
 public:
     std::string description() const override {
         return "Tracks a flat surface (a screen, a sign, a wall) by every pixel inside its four corners, in "
-               "perspective, and gives the corners to a CornerPin.";
+               "perspective, leaving out what a matte covers, and gives the corners to a CornerPin.";
     }
     using TrackingNode::TrackingNode;
 
     const char* typeName() const override { return "PlanarTracker"; }
     bool dependsOnFrame() const override { return false; }
     std::vector<ParamSpec> paramSpecs() const override;
-    int maxInputs() const override { return 1; }
+    int maxInputs() const override { return 2; }
+    bool inputOptional(int index) const override { return index == 1; }
+    std::string inputLabel(int index) const override { return index == 1 ? "matte" : ""; }
 
     static std::string cornerParam(int i) { return "corner" + std::to_string(i + 1); }
     std::string pointParam(int i) const override { return cornerParam(i); }
     int points(double) const override { return 4; }
 
     ImageInfo computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const> inputs) const override;
+    // The matte is only for tracking: nothing of it is rendered.
+    Box inputRegion(const RenderContext& ctx, int index, const Box& outputRegion) const override;
     Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const override;
 };
 

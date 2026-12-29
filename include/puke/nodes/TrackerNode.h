@@ -157,6 +157,7 @@ struct TrackPlan {
     double minScore = 0.8;
     bool everyFrame = false;  // the pattern from the frame before, not the first
     std::shared_ptr<const Snapshot> input;
+    std::shared_ptr<const Snapshot> matte;  // a PlanarTracker's matte input, or null
 };
 TrackPlan planTrack(const TrackingNode& tracker, int first, int last);
 TrackResult runTrack(const TrackPlan& plan, const ProjectSettings& project, const std::atomic<bool>* cancel = nullptr,
