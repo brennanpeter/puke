@@ -58,6 +58,17 @@ Gray brightness(const Image& img, const Box& frame) {
     return g;
 }
 
+// Leaves out (makes missing) the pixels of `g` where `matte`'s alpha is
+// 0.5 or more: something in front of the surface.
+void leaveOut(Gray& g, const Image& matte, const std::string& name) {
+    const int a = matte.channelIndex("A");
+    if (a < 0) throw Error(name + ": its matte has no alpha (A) channel");
+    const Box both = g.box.intersect(matte.region());
+    for (int y = both.y0; y < both.y1; ++y)
+        for (int x = both.x0; x < both.x1; ++x)
+            if (matte.at(x, y, a) >= 0.5f) g.v[std::size_t(y - g.box.y0) * g.box.width() + (x - g.box.x0)] = kNone;
+}
+
 // Half the size: each pixel the average of the 2x2 below it that are there.
 Gray half(const Gray& g) {
     auto down = [](int v) { return int(std::floor(v / 2.0)); };
@@ -242,8 +253,11 @@ struct Fit {
 // The warp that best lines `surface` up with `image` (a pyramid as deep as
 // the surface's), starting from `guess`: Gauss-Newton on the warp's eight
 // numbers and a brightness gain and offset, coarse to fine.
+// `holdPerspective`: the guess's perspective is kept (its g and h), and only
+// the other six fitted: moving, turning, scaling and shearing, for when too
+// little of the surface can be seen to tell its perspective.
 std::optional<Fit> align(const Surface& surface, const std::vector<Gray>& image, const Homography& guess, double& gain,
-                         double& offset) {
+                         double& offset, bool holdPerspective = false) {
     // The warp in unit coordinates: h = (a b c / d e f / g h 1).
     Homography h = normalized(surface.unit() * guess * surface.pixels());
     const Quad unitCorners{surface.toUnit(surface.corners[0]), surface.toUnit(surface.corners[1]),
@@ -292,6 +306,11 @@ std::optional<Fit> align(const Surface& surface, const std::vector<Gray>& image,
                 for (int j = 0; j < i; ++j) A[i * kParams + j] = A[j * kParams + i];
                 A[i * kParams + i] *= 1 + 1e-6;  // a touch of damping, against flat directions
             }
+            if (holdPerspective)  // g and h stay as they are
+                for (int i : {6, 7}) {
+                    for (int j = 0; j < kParams; ++j) A[i * kParams + j] = A[j * kParams + i] = 0;
+                    A[i * kParams + i] = 1, b[i] = 0;
+                }
             if (!solve(A, b, kParams)) return std::nullopt;
             Homography next = h;
             for (int i = 0; i < 8; ++i) next.m[i] += b[i];
@@ -364,13 +383,17 @@ TrackResult trackSurface(const TrackPlan& plan, const ProjectSettings& project, 
         const int pad = std::max(64, std::max(b.width(), b.height()) / 2);
         const RenderContext ctx = project.context(frame);
         const Box frameBox = engine.info(snap, ctx).displayWindow;
-        return pyramid(brightness(engine.render(snap, ctx, bounds(q, pad).intersect(frameBox.padded(2))), frameBox),
-                       levels);
+        const Box region = bounds(q, pad).intersect(frameBox.padded(2));
+        Gray g = brightness(engine.render(snap, ctx, region), frameBox);
+        if (plan.matte) leaveOut(g, engine.render(*plan.matte, ctx, region), plan.name);
+        return pyramid(std::move(g), levels);
     };
     const int levels = levelsFor(corners);
     Surface surface = makeSurface(frameAround(first, corners, levels), corners);
     if (surface.levels[0].size() < 64)
-        throw Error(plan.name + ": the surface is too small (or off the frame) to track: put its corners further apart");
+        throw Error(plan.name +
+                    ": the surface is too small (or off the frame, or behind its matte) to track: put its corners "
+                    "further apart");
     {
         double s = 0, s2 = 0;
         for (const auto& px : surface.levels[0]) s += px.value, s2 += double(px.value) * px.value;
@@ -397,26 +420,43 @@ TrackResult trackSurface(const TrackPlan& plan, const ProjectSettings& project, 
             break;
         }
         const auto image = frameAround(f, *expected, int(surface.levels.size()));
-        const auto fit = align(surface, image, guess, gain, offset);
-        const auto now = fit ? mapQuad(fit->warp, surface.corners) : std::nullopt;
-        if (!fit || !now || !isConvex(*now)) {
-            result.stopped = at + "lost the surface (it moved too far, or too much of it is hidden)";
+        // Why a fit won't do, or "" if it will.
+        auto problem = [&](const std::optional<Fit>& fit) -> std::string {
+            const auto quad = fit ? mapQuad(fit->warp, surface.corners) : std::nullopt;
+            if (!quad || !isConvex(*quad)) return "lost the surface (it moved too far, or too much of it is hidden)";
+            // With a matte saying which pixels are the surface's, it can go
+            // on with fewer of them than when they're going out of the frame.
+            if (fit->covered < (plan.matte ? 0.05 : 0.3))
+                return plan.matte ? "most of the surface is out of the frame or behind the matte"
+                                  : "most of the surface has gone out of the frame";
+            if (fit->score < plan.minScore) {
+                char score[32];
+                std::snprintf(score, sizeof score, "%.2f", fit->score);
+                return std::string("the surface matched with a score of ") + score +
+                       ", below min_score (it may be hidden, blurred or changed too much)";
+            }
+            return {};
+        };
+        const double gainBefore = gain, offsetBefore = offset;
+        std::optional<Fit> fit = align(surface, image, guess, gain, offset);
+        std::string why = problem(fit);
+        // Behind a matte, the part still seen (a strip beside someone in
+        // front) can be too little to tell the surface's perspective from,
+        // and the full fit loses it. Then try again keeping the perspective
+        // as expected, fitting only the rest.
+        if (!why.empty() && plan.matte) {
+            double heldGain = gainBefore, heldOffset = offsetBefore;
+            std::optional<Fit> held = align(surface, image, guess, heldGain, heldOffset, true);
+            if (problem(held).empty()) fit = held, gain = heldGain, offset = heldOffset, why.clear();
+        }
+        if (!why.empty()) {
+            result.stopped = at + why;
             break;
         }
-        if (fit->covered < 0.3) {
-            result.stopped = at + "most of the surface has gone out of the frame";
-            break;
-        }
-        if (fit->score < plan.minScore) {
-            char score[32];
-            std::snprintf(score, sizeof score, "%.2f", fit->score);
-            result.stopped = at + "the surface matched with a score of " + score +
-                             ", below min_score (it may be hidden, blurred or changed too much)";
-            break;
-        }
+        const Quad now = *mapQuad(fit->warp, surface.corners);
         motion = normalized(fit->warp * toLast.inverse());
         toLast = fit->warp;
-        corners = *now;
+        corners = now;
         result.keys.push_back({double(f), {corners[0], corners[1], corners[2], corners[3]}, fit->score});
         if (progress) progress(result.keys.back());
         if (plan.everyFrame) {  // match this frame's surface on the next
@@ -424,7 +464,8 @@ TrackResult trackSurface(const TrackPlan& plan, const ProjectSettings& project, 
             toLast = Homography{};
             gain = 1, offset = 0;
             if (surface.levels[0].size() < 64) {
-                result.stopped = at + "most of the surface has gone out of the frame";
+                result.stopped = at + (plan.matte ? "most of the surface is out of the frame or behind the matte"
+                                                  : "most of the surface has gone out of the frame");
                 break;
             }
         }
@@ -452,6 +493,10 @@ std::vector<ParamSpec> PlanarTrackerNode::paramSpecs() const {
 
 ImageInfo PlanarTrackerNode::computeInfo(const RenderContext&, std::span<const ImageInfo* const> inputs) const {
     return *inputs[0];
+}
+
+Box PlanarTrackerNode::inputRegion(const RenderContext&, int index, const Box& outputRegion) const {
+    return index == 0 ? outputRegion : Box{};
 }
 
 Image PlanarTrackerNode::compute(const RenderContext&, const Box& region, std::span<const Image* const> inputs) const {

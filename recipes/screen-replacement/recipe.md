@@ -164,7 +164,10 @@ tape's.
   soft, so it needs none; for a fast move, add TimeBlur after
   ScreenTrack (see "Motion blur on an animated element").
 - **Something in front of the screen** (a hand, a finger touching it):
-  key or roto it from the plate, and merge it back over the comp.
+  key or roto it from the plate, and merge it back over the comp. If it
+  covers much of the surface, the track goes wrong there too: connect
+  the same roto (drawn a little wide) to a PlanarTracker's matte input,
+  and it follows the surface by what can still be seen.
 - **No markers, or markers that won't track**: a PlanarTracker follows
   the whole surface (every pixel inside four corners you place on it)
   instead of four points, and makes the same CornerPin. On this shot it

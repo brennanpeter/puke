@@ -332,8 +332,19 @@ In planned order. Items further down are less settled.
   like the Tracker's. Copes with little detail, turning and corners off
   the frame; on the screen replacement shot it lines the panel up better
   than the four tape tracks do.
-- Later: a matte input to leave out what passes in front of the surface
-  (a hand, a person), and a recipe using it.
+- Done: PlanarTracker's **matte input**: what passes in front of the
+  surface (a person, a hand; a Roto, say) is left out of the match, and
+  it follows the surface by what can still be seen, down to a twentieth
+  of it. When the strip still seen is too little to tell the surface's
+  perspective from and the full fit loses it, the perspective is held
+  and the rest fitted. On a shot of a person walking past a van's back
+  panel, covering up to nine tenths of it for twenty frames, it tracked
+  all 189 frames in one go, where it stopped at frame 53 without; the
+  panel lined up better through the gap than hand keys did.
+- Later: a recipe using the matte, once we have open footage of
+  something passing in front of a surface. A thin strip of a grainy
+  surface can match well while the far corners swing about (it isn't
+  caught, as the fit doesn't fail): check the track by stabilizing.
 
 ### 5. Lens distortion
 - Done: **STMap**: moves pixels by a UV map (v up, as in Blender and

@@ -1073,10 +1073,17 @@ bool closeTo(Vec2 a, Vec2 b, double tolerance) { return std::hypot(a[0] - b[0], 
 // A textured square (40..120 by 30..90 on frame 1) seen in perspective as
 // the camera moves: its corners drift by different amounts each frame.
 // Behind it, a background of its own moves the other way. `fading`: the
-// light on it dims 4% a frame.
+// light on it dims 4% a frame. `occluded`: a textured disc of radius 24
+// crosses in front of it, left to right, 7 pixels a frame.
 class Panel : public Node {
 public:
-    Panel(std::string name, bool fading) : Node(std::move(name)), fading_(fading) {}
+    Panel(std::string name, bool fading, bool occluded = false)
+        : Node(std::move(name)), fading_(fading), occluded_(occluded) {}
+    static double discCentre(double frame) { return 50 + 7 * (frame - 1); }
+    // Whether (x, y) is on the disc, or within `grow` pixels of it.
+    static bool onDisc(double frame, double x, double y, double grow = 0) {
+        return std::hypot(x - discCentre(frame), y - 62) < 24 + grow;
+    }
     const char* typeName() const override { return "Panel"; }
     static Homography::Quad square() { return {{{40, 30}, {120, 30}, {120, 90}, {40, 90}}}; }
     static Vec2 corner(int i, double frame) {
@@ -1110,6 +1117,8 @@ public:
                     const double bx = x + 0.5 + 3 * (ctx.frame - 1), by = y + 0.5;
                     value = 0.3 + 0.2 * std::sin(bx / 3) * std::sin(by / 4);
                 }
+                if (occluded_ && onDisc(ctx.frame, x + 0.5, y + 0.5))  // its texture moves with it
+                    value = 0.5 + 0.45 * std::sin((x + 0.5 - discCentre(ctx.frame)) / 2.5) * std::cos(y / 3.0);
                 for (int c = 0; c < 3; ++c) out.pixel(x, y)[c] = float(value);
                 out.pixel(x, y)[3] = 1;
             }
@@ -1117,7 +1126,27 @@ public:
     }
 
 private:
-    bool fading_;
+    bool fading_, occluded_;
+};
+
+// Panel's disc as a matte: 1 on it, and 2 pixels around it, in `channel`.
+class Disc : public Node {
+public:
+    explicit Disc(std::string name, std::string channel = "A") : Node(std::move(name)), channel_(std::move(channel)) {}
+    const char* typeName() const override { return "Disc"; }
+    ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const>) const override {
+        return {Box{0, 0, 160, 120}, Box{0, 0, 160, 120}, ChannelList{channel_}};
+    }
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const>) const override {
+        Image out(region, {channel_});
+        for (int y = region.y0; y < region.y1; ++y)
+            for (int x = region.x0; x < region.x1; ++x)
+                out.pixel(x, y)[0] = Panel::onDisc(ctx.frame, x + 0.5, y + 0.5, 2) ? 1.f : 0.f;
+        return out;
+    }
+
+private:
+    std::string channel_;
 };
 
 }  // namespace
@@ -1182,6 +1211,41 @@ static void testPlanarTracker() {
     CHECK_THROWS(trackFrames(t2, g.settings(), 1, 10), "PlanarTracker2: the surface is flat");
     g.disconnect(t2, 0);
     CHECK_THROWS(trackFrames(t2, g.settings(), 1, 10), "PlanarTracker2: nothing to track");
+
+    // Something passing in front: a textured disc covering up to a third of
+    // the panel. On its own it pulls the corners off; with a matte of it the
+    // surface is followed by what can be seen.
+    auto& occluded = g.create<Panel>("Occluded", false, true);
+    auto& disc = g.create<Disc>("Disc");
+    auto& t3 = static_cast<PlanarTrackerNode&>(add(g, "PlanarTracker", "PlanarTracker3"));
+    CHECK(t3.maxInputs() == 2 && t3.inputOptional(1) && t3.inputLabel(1) == "matte");
+    g.connect(occluded, t3, 0);
+    for (int i = 0; i < 4; ++i) t3.setParam(PlanarTrackerNode::cornerParam(i), Panel::corner(i, 1));
+    auto worstError = [](const TrackResult& result) {
+        double worst = 0;
+        for (const TrackKey& k : result.keys)
+            for (int i = 0; i < 4; ++i)
+                worst = std::max(worst, std::hypot(k.positions[i][0] - Panel::corner(i, k.frame)[0],
+                                                   k.positions[i][1] - Panel::corner(i, k.frame)[1]));
+        return worst;
+    };
+    const TrackResult unmatted = trackFrames(t3, g.settings(), 1, 10);
+    CHECK(unmatted.keys.size() < 10 || worstError(unmatted) > 0.5);
+    g.connect(disc, t3, 1);
+    const TrackResult matted = trackFrames(t3, g.settings(), 1, 10);
+    CHECK(matted.stopped.empty() && matted.keys.size() == 10 && worstError(matted) < 0.05);
+    for (int i = 0; i < 4; ++i) t3.setParam(PlanarTrackerNode::cornerParam(i), Panel::corner(i, 10));
+    const TrackResult mattedBack = trackFrames(t3, g.settings(), 10, 1);
+    // Backwards, the disc hides another side on the first frame, so fewer
+    // pixels are seen on both (down to a fifth): still well within a pixel.
+    CHECK(mattedBack.stopped.empty() && mattedBack.keys.size() == 10 && worstError(mattedBack) < 0.1);
+    // With a matte, it still passes its input through.
+    const Image passed = renderChecked(t3);
+    CHECK(passed.pixel(80, 60)[0] == renderChecked(occluded).pixel(80, 60)[0]);
+    // It needs an alpha.
+    auto& noAlpha = g.create<Disc>("NoAlpha", "R");
+    g.connect(noAlpha, t3, 1);
+    CHECK_THROWS(trackFrames(t3, g.settings(), 10, 1), "PlanarTracker3: its matte has no alpha (A) channel");
 }
 
 static void testTrackerPoints() {

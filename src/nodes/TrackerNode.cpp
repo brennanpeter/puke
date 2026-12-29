@@ -193,6 +193,8 @@ TrackPlan planTrack(const TrackingNode& tracker, int first, int last) {
             throw Error(tracker.name() + ": search_size must be bigger than pattern_size");
     }
     plan.input = std::make_shared<const Snapshot>(Snapshot::of(*input));
+    if (const Node* matte = plan.planar ? tracker.input(1) : nullptr)
+        plan.matte = std::make_shared<const Snapshot>(Snapshot::of(*matte));
     return plan;
 }
 

@@ -709,8 +709,10 @@ def build_server(session: Session) -> MCPServer:
         flat surface, no three in a line: its corners going round, top left, top right, bottom right,
         bottom left, or markers anywhere on it. PlanarTracker: the surface's corners going round, with only
         the surface inside them (they can be inside its edges); it follows every pixel inside, so it copes
-        with little detail, turning and corners off the frame. Says where and why it stopped if it couldn't
-        follow them all the way."""
+        with little detail, turning and corners off the frame. When something passes in front of the
+        surface (a person, a hand), connect a matte of it (a Roto, generous rather than tight) to the
+        PlanarTracker's input 1: it follows the surface by what can still be seen. Says where and why it
+        stopped if it couldn't follow them all the way."""
         n = s.node(node)
         if n.type not in ("Tracker", "PlanarTracker"):
             raise ValueError(f"{node} is a {n.type}; only Tracker and PlanarTracker nodes track")
