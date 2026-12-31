@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <optional>
 #include <string>
 
@@ -61,7 +62,8 @@ public:
     bool tilesAreRows() const override { return true; }
 
     // The file's size and modification time, so cached tiles are dropped
-    // when the file on disk changes; and the color config.
+    // when the file on disk changes; the color config; and how many times
+    // it's been reloaded.
     void appendHash(Hasher& h, const RenderContext& ctx) const override;
     // The frame only matters through the file it picks, which appendHash()
     // adds, so frames that read the same file (held ones) share tiles.
@@ -81,8 +83,16 @@ public:
     };
     std::optional<AutoColorSpace> autoColorSpace(const RenderContext& ctx) const;
 
+    // Reads its files from disk again on the next render, even ones that
+    // look unchanged (the same size and time: a network drive's coarse
+    // times, a copy that kept the old ones). Renders made before it are
+    // left alone; it changes this node's hash, so their cached tiles aren't
+    // used again, and no file opened before it is reused.
+    void reload();
+
 private:
     ImageInfo fileInfo(const RenderContext& ctx) const;
+    std::atomic<unsigned> reloads_{0};
 };
 
 }  // namespace puke

@@ -484,6 +484,26 @@ void Document::setParam(puke::Node& node, const std::string& key, puke::ParamVal
     pushParam(node, key, {std::move(value), std::nullopt}, "Set " + QString::fromStdString(key));
 }
 
+int Document::reloadReads(const std::vector<puke::Node*>& nodes) {
+    int count = 0;
+    for (puke::Node* n : nodes)
+        if (auto* read = dynamic_cast<puke::ReadNode*>(n)) {
+            read->reload();
+            ++count;
+        }
+    if (count) {
+        watcher_->update();
+        emit renderNeeded();
+    }
+    return count;
+}
+
+int Document::reloadAllReads() {
+    std::vector<puke::Node*> all;
+    for (const auto& n : graph_->nodes()) all.push_back(n.get());
+    return reloadReads(all);
+}
+
 void Document::setReadFile(puke::Node& read, const std::string& path, bool asSequence) {
     // A relative path is looked for in the project's folder, and kept
     // relative.

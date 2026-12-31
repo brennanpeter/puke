@@ -278,7 +278,9 @@ needs at least half its frames there. Typing a path with a frame token
 When a file a Read uses changes on disk (a frame re-rendered in Blender, a
 plate replaced, missing frames written), the viewer shows it again by
 itself, once the file has stopped changing. Only the frames whose files
-changed are rendered again.
+changed are rendered again. If one doesn't show (a network drive may not
+say a file changed), press **Reload** by the Read's file, or use **File >
+Reload All Reads**.
 
 Cameras come from Blender. Solve the shot's camera there (or animate
 one), then export it with

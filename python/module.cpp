@@ -648,6 +648,16 @@ Values are bool, int, float, str, or a sequence of 2 (Vec2) or 4 (Color) numbers
             "frame"_a = 1.0,
             "Read nodes with colorspace \"auto\": what auto chose for the file at `frame`, as a dict "
             "(colorspace, reason). None for other nodes, another colorspace, or no file.")
+        .def(
+            "reload",
+            [](const NodeRef& n) {
+                auto* read = dynamic_cast<puke::ReadNode*>(&n.get());
+                if (!read) throw py::type_error(n.get().name() + " is a " + n.get().typeName() +
+                                                " node; only Read nodes can be reloaded");
+                read->reload();
+            },
+            "Read nodes only: reads the files from disk again on the next render, even ones that look "
+            "unchanged (the same size and time).")
         .def("__eq__", [](const NodeRef& a, const NodeRef& b) { return a.node == b.node && a.id == b.id; })
         .def("__hash__", [](const NodeRef& n) { return py::hash(py::int_(n.id)); })
         .def("__repr__", [](const NodeRef& n) {

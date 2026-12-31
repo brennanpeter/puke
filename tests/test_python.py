@@ -472,6 +472,32 @@ class ProjectTests(TempDirTest):
         self.assertIsNone(r.auto_colorspace())
         self.assertIsNone(c.auto_colorspace())
 
+    def test_reload(self):
+        # A file replaced keeping its size and time looks unchanged (its open
+        # file is used again) until the Read is reloaded.
+        path = os.path.join(self.dir, "reloaded.exr")
+
+        def write(value, name):
+            c = puke.Graph().create("Constant", format="custom", size=(4, 4), color=(value, value, value, 1))
+            w = c.graph.create("Write", file=os.path.join(self.dir, name), compression="none")
+            c.graph.connect(c, w)
+            w.execute(puke.Engine())
+            return os.path.join(self.dir, name)
+
+        write(0.25, "reloaded.exr")
+        stamp = os.stat(path).st_mtime_ns
+        r = puke.Graph().create("Read", file=path)
+        e = puke.Engine()
+        self.assertAlmostEqual(e.render(r).pixel(1, 1)[0], 0.25, places=5)
+        fresh = write(0.75, "reloaded.new.exr")
+        os.utime(fresh, ns=(stamp, stamp))
+        os.replace(fresh, path)
+        self.assertAlmostEqual(e.render(r).pixel(1, 1)[0], 0.25, places=5)
+        r.reload()
+        self.assertAlmostEqual(e.render(r).pixel(1, 1)[0], 0.75, places=5)
+        with self.assertRaisesRegex(TypeError, "only Read nodes can be reloaded"):
+            puke.Graph().create("Grade").reload()
+
     def test_format(self):
         # Renders use the node's graph's project format.
         g = puke.Graph()

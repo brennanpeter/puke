@@ -41,8 +41,11 @@ public:
     QStringList watchedFiles() const;
     QStringList watchedFolders() const;
 
+    // Watches what the Reads read now (done by itself after edits and
+    // changes; also after a reload, in case files appeared unnoticed).
+    void update();
+
 private:
-    void update();         // watch what the Reads read now
     void changed();        // a watched file or folder changed
     void settled();        // nothing has changed for kSettleMs
 

@@ -114,6 +114,10 @@ MainWindow::MainWindow() {
             QMessageBox::warning(this, "Import camera", QString::fromStdString(e.what()));
         }
     });
+    file->addAction("&Reload All Reads", this, [this] {
+        const int count = doc_->reloadAllReads();
+        statusBar()->showMessage(count == 1 ? "Reloaded 1 Read" : QString("Reloaded %1 Reads").arg(count), 3000);
+    })->setObjectName("reloadAllReads");
     file->addSeparator();
     file->addAction("&Quit", this, &QWidget::close)->setShortcut(QKeySequence::Quit);
 

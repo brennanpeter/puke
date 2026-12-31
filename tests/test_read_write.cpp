@@ -638,6 +638,42 @@ static void testOpenFilesSeeChanges() {
     CHECK_THROWS(g_engine.render(read, {}, px), "Read1: cannot open");
 }
 
+static void testReload() {
+    // A file replaced with the same size and time (a network drive's coarse
+    // times, a copy keeping the old ones) looks unchanged: its cached tiles
+    // and open file are used again, until the Read is reloaded.
+    const std::string path = tmp("reloaded.exr");
+    test::ExrOptions o;
+    o.compression = "none";
+    test::writeImage(path, o, [](int, int, int) { return 1.0f; });
+    const auto stamp = fs::last_write_time(path);
+    Graph g;
+    auto& read = g.create<ReadNode>("Read1");
+    read.setParam("file", path);
+    Engine cached(EngineOptions{.cacheBytes = 16 << 20});
+    const Box px{0, 0, 1, 1};
+    CHECK(cached.render(read, {}, px).pixel(0, 0)[0] == 1.0f);
+    CHECK(g_engine.render(read, {}, px).pixel(0, 0)[0] == 1.0f);  // and keeps the file open
+
+    auto replace = [&](float value) {  // as a copy keeping the old time
+        const std::string fresh = tmp("reloaded.new.exr");
+        test::writeImage(fresh, o, [value](int, int, int) { return value; });
+        fs::last_write_time(fresh, stamp);
+        fs::rename(fresh, path);
+        CHECK(fs::last_write_time(path) == stamp);
+    };
+    replace(3.0f);
+    CHECK(cached.render(read, {}, px).pixel(0, 0)[0] == 1.0f);    // the cached tile
+    CHECK(g_engine.render(read, {}, px).pixel(0, 0)[0] == 1.0f);  // the file still open
+    read.reload();
+    CHECK(cached.render(read, {}, px).pixel(0, 0)[0] == 3.0f);
+    CHECK(cached.lastStats().tilesComputed == 1);
+    CHECK(g_engine.render(read, {}, px).pixel(0, 0)[0] == 3.0f);
+    // Reloaded once, it goes on using its tiles and open file as usual.
+    CHECK(cached.render(read, {}, px).pixel(0, 0)[0] == 3.0f);
+    CHECK(cached.lastStats().tilesComputed == 0);
+}
+
 // ---------------------------------------------------------------- color
 
 // Opaque colors inside the sRGB gamut, in the working space (ACEScg): made
@@ -923,6 +959,7 @@ int main() {
         testWriteIsPassThrough();
         testCacheSeesFileChanges();
         testOpenFilesSeeChanges();
+    testReload();
         testColorSpaces();
         testAutoColorSpace();
         testWriteChromaticities();
