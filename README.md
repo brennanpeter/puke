@@ -264,7 +264,9 @@ from your file manager onto the node graph. You get one Read per sequence
 (dropping any frame of `shot.1001.exr`, `shot.1002.exr`, … brings in
 `shot.####.exr` with its frame range), and one per other image. Or create a
 Read with Tab and pick a file with the **…** button next to its file,
-which finds the sequence in the same way. Typing a path with a frame token
+which finds the sequence in the same way. Numbered files far apart (icon
+sizes such as `16.png`, `32.png`, `64.png`) stay single images: a sequence
+needs at least half its frames there. Typing a path with a frame token
 (`####`, `%04d` or `@@@`) fills in the range from the files on disk.
 
 When a file a Read uses changes on disk (a frame re-rendered in Blender, a

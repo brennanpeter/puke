@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <system_error>
 #include <optional>
+#include <vector>
 
 namespace puke {
 namespace {
@@ -84,18 +85,18 @@ std::optional<int> parseFrame(const std::string& s) {
     return std::stoi(s);
 }
 
-}  // namespace
-
-std::optional<FileSequence> findFrames(const std::string& pattern) {
+// The frame numbers of the files matching `pattern` (with a frame token in
+// its file name), unsorted; empty if none or the pattern has no token.
+std::vector<int> framesOnDisk(const std::string& pattern) {
     namespace fs = std::filesystem;
     const fs::path path(pattern);
     const std::string name = path.filename().string();
     const auto tok = findToken(name);
-    if (!tok || hasFrameToken(path.parent_path().string())) return std::nullopt;
+    if (!tok || hasFrameToken(path.parent_path().string())) return {};
     const std::string prefix = name.substr(0, tok->pos), suffix = name.substr(tok->pos + tok->len);
     const fs::path dir = path.has_parent_path() ? path.parent_path() : fs::path(".");
 
-    std::optional<FileSequence> seq;
+    std::vector<int> frames;
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string n = it->path().filename().string();
@@ -105,12 +106,21 @@ std::optional<FileSequence> findFrames(const std::string& pattern) {
         const std::string digits = n.substr(prefix.size(), n.size() - prefix.size() - suffix.size());
         const auto frame = parseFrame(digits);
         if (!frame || !matchesWidth(digits, tok->width) || it->is_directory(ec)) continue;
-        if (!seq) seq = FileSequence{pattern, *frame, *frame, 0};
-        seq->first = std::min(seq->first, *frame);
-        seq->last = std::max(seq->last, *frame);
-        ++seq->count;
+        frames.push_back(*frame);
     }
-    return seq;
+    return frames;
+}
+
+// A gap of more than this many frames ends a sequence sequenceOf() finds.
+constexpr int kMaxGap = 100;
+
+}  // namespace
+
+std::optional<FileSequence> findFrames(const std::string& pattern) {
+    const std::vector<int> frames = framesOnDisk(pattern);
+    if (frames.empty()) return std::nullopt;
+    const auto [first, last] = std::minmax_element(frames.begin(), frames.end());
+    return FileSequence{pattern, *first, *last, int(frames.size())};
 }
 
 std::optional<FileSequence> sequenceOf(const std::string& file) {
@@ -126,9 +136,22 @@ std::optional<FileSequence> sequenceOf(const std::string& file) {
     while (start > 0 && std::isdigit(static_cast<unsigned char>(name[start - 1]))) --start;
     if (start == end) return std::nullopt;
     const std::string patternName = name.substr(0, start) + std::string(end - start, '#') + name.substr(end);
-    auto seq = findFrames((path.parent_path() / patternName).string());
-    if (!seq || seq->count < 2) return std::nullopt;
-    return seq;
+    const std::string pattern = (path.parent_path() / patternName).string();
+    std::vector<int> frames = framesOnDisk(pattern);
+    const auto picked = parseFrame(name.substr(start, end - start));
+    if (!picked || std::find(frames.begin(), frames.end(), *picked) == frames.end()) return std::nullopt;
+    // The frames around the picked one: a gap of more than kMaxGap frames
+    // ends the sequence, leaving out a stray file far off.
+    std::sort(frames.begin(), frames.end());
+    const auto at = std::find(frames.begin(), frames.end(), *picked);
+    auto from = at, to = at + 1;
+    while (from != frames.begin() && *from - *(from - 1) <= kMaxGap) --from;
+    while (to != frames.end() && *to - *(to - 1) <= kMaxGap) ++to;
+    const int count = int(to - from), first = *from, last = *(to - 1);
+    // At least two files, with at least every other frame there: numbered
+    // files far apart (icon sizes: 16.png, 32.png, 64.png) aren't frames.
+    if (count < 2 || 2 * count < last - first + 1) return std::nullopt;
+    return FileSequence{pattern, first, last, count};
 }
 
 }  // namespace puke
