@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
@@ -66,12 +67,95 @@ QString asText(const puke::ParamValue& v) {
         v);
 }
 
+// Dragging up or down on a number box changes its value: one step of its
+// arrows every 4 pixels, ten times finer with Shift, ten times coarser with
+// Ctrl. A click, or a drag sideways, still places the cursor or selects
+// text for typing. (Each value goes to the document as it changes; a run of
+// them is one undo step.)
+class DragToChange : public QObject {
+public:
+    explicit DragToChange(QAbstractSpinBox* box) : QObject(box), box_(box), edit_(box->findChild<QLineEdit*>()) {
+        if (edit_) edit_->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject*, QEvent* e) override {
+        switch (e->type()) {
+            case QEvent::MouseButtonPress:
+                if (static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton) {
+                    pressed_ = true, dragging_ = false;
+                    restart(static_cast<QMouseEvent*>(e));
+                }
+                return false;
+            case QEvent::MouseMove: {
+                auto* m = static_cast<QMouseEvent*>(e);
+                if (!pressed_ || !(m->buttons() & Qt::LeftButton)) return false;
+                const QPointF moved = m->position() - from_;
+                if (!dragging_) {
+                    // Only once it's clearly moving up or down.
+                    if (std::abs(moved.y()) < kStart || std::abs(moved.y()) <= std::abs(moved.x())) return false;
+                    dragging_ = true;
+                    edit_->deselect();
+                    edit_->setCursor(Qt::SizeVerCursor);
+                    restart(m);
+                    return true;
+                }
+                if (m->modifiers() != modifiers_) restart(m);  // a new speed from here
+                double steps = -(m->position().y() - from_.y()) / kPixelsPerStep;
+                if (modifiers_ & Qt::ShiftModifier) steps *= 0.1;
+                else if (modifiers_ & Qt::ControlModifier) steps *= 10;
+                setValue(start_ + steps * step());
+                return true;
+            }
+            case QEvent::MouseButtonRelease:
+                if (dragging_) edit_->unsetCursor();
+                pressed_ = dragging_ = false;
+                return false;
+            default:
+                return false;
+        }
+    }
+
+private:
+    static constexpr double kStart = 3;          // pixels before a press becomes a drag
+    static constexpr double kPixelsPerStep = 4;  // pixels for each step of the arrows
+
+    void restart(const QMouseEvent* m) {
+        from_ = m->position();
+        modifiers_ = m->modifiers();
+        start_ = value();
+    }
+    double value() const {
+        if (auto* d = qobject_cast<QDoubleSpinBox*>(box_)) return d->value();
+        auto* i = qobject_cast<QSpinBox*>(box_);
+        // An optional one shown "(unset)" (at its minimum) starts from 0.
+        if (i->value() == i->minimum() && !i->specialValueText().isEmpty()) return 0;
+        return i->value();
+    }
+    double step() const {
+        if (auto* d = qobject_cast<QDoubleSpinBox*>(box_)) return d->singleStep();
+        return qobject_cast<QSpinBox*>(box_)->singleStep();
+    }
+    void setValue(double v) {
+        if (auto* d = qobject_cast<QDoubleSpinBox*>(box_)) d->setValue(v);
+        else qobject_cast<QSpinBox*>(box_)->setValue(int(std::lround(v)));
+    }
+
+    QAbstractSpinBox* box_;
+    QLineEdit* edit_;
+    bool pressed_ = false, dragging_ = false;
+    QPointF from_;
+    Qt::KeyboardModifiers modifiers_;
+    double start_ = 0;
+};
+
 QDoubleSpinBox* numberBox(double min, double max, bool compact = false) {
     auto* box = new QDoubleSpinBox;
     box->setRange(-1e9, 1e9);
     box->setDecimals(compact ? 3 : 4);
     box->setSingleStep(std::max(0.001, (max - min) / 100));
     box->setKeyboardTracking(false);  // one edit per Enter, not per keystroke
+    new DragToChange(box);
     if (compact) {  // several in a row (Vec2, Color): no arrows, drag or type instead
         box->setButtonSymbols(QAbstractSpinBox::NoButtons);
         box->setMinimumWidth(48);
@@ -288,6 +372,7 @@ void PropertiesPanel::rebuild() {
                 auto* box = new QSpinBox;
                 box->setRange(-1000000, 1000000);
                 box->setKeyboardTracking(false);
+                new DragToChange(box);
                 if (spec.optional) {
                     box->setMinimum(-1000001);
                     box->setSpecialValueText("(unset)");
