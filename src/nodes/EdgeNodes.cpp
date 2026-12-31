@@ -99,7 +99,7 @@ Image ErodeNode::compute(const RenderContext& ctx, const Box& region, std::span<
     for (int y = box.y0; y < box.y1; ++y) std::copy_n(src.pixel(region.x0, y), static_cast<std::size_t>(w) * n, m.pixel(region.x0, y));
 
     for (int h = 0; h <= reach; ++h) {
-        if (ctx.cancelled()) break;
+        if (ctx.cancelled()) throw Cancelled();
         if (h > 0) {
             for (int y = box.y0; y < box.y1; ++y) {
                 float* row = m.pixel(region.x0, y);

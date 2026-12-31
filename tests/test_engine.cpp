@@ -905,7 +905,8 @@ static void testCancel() {
         CHECK(cg.c1.computeCalls == 0 && cg.blur.computeCalls == 0);
     }
     // Cancelled during the third of 8 tiles (one thread, so in order): that
-    // tile finishes, the rest and everything downstream don't start.
+    // tile finishes but isn't kept, the rest and everything downstream
+    // don't start.
     {
         Graph g;
         std::atomic<bool> cancel{false};
@@ -927,12 +928,37 @@ static void testCancel() {
         cancel = false;
         src.resetProbe();
         const Image after = e.render(blur, ctx, kFormat);
-        CHECK(src.computeCalls == 5);
+        CHECK(src.computeCalls == 6);
         Graph fg;
         auto& fsrc = fg.create<ConstantNode>("Cancels", 0.5f, Box{0, 0, 64, 32});
         auto& fblur = fg.create<BlurXNode>("Blur1", 2);
         fg.connect(fsrc, fblur, 0);
         CHECK(samePixels(after, Engine().render(fblur, {}, kFormat)));
+    }
+    // A node that stops part way when cancelled returns a wrong tile: it
+    // isn't cached, so the render again is right.
+    {
+        class StopsPartWay : public CancellingNode {
+        public:
+            using CancellingNode::CancellingNode;
+            Image compute(const RenderContext& ctx, const Box& region,
+                          std::span<const Image* const> inputs) const override {
+                Image img = CancellingNode::compute(ctx, region, inputs);
+                if (ctx.cancelled()) std::fill_n(img.data(), img.numChannels() * region.area(), 0.0f);
+                return img;
+            }
+        };
+        Graph g;
+        std::atomic<bool> cancel{false};
+        auto& src = g.create<StopsPartWay>("Cancels", cancel, 1);
+        RenderContext ctx;
+        ctx.cancel = &cancel;
+        Engine e(EngineOptions{.threads = 1, .tileSize = 16, .cacheBytes = 64 << 20});
+        CHECK_THROWS(e.render(src, ctx, kFormat), "render cancelled");
+        cancel = false;
+        Graph fg;
+        CHECK(samePixels(e.render(src, ctx, kFormat),
+                         Engine().render(fg.create<ConstantNode>("C", 0.5f, Box{0, 0, 64, 32}), {}, kFormat)));
     }
     // Many threads: tiles already running finish, the rest are skipped.
     {

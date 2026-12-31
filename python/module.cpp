@@ -20,19 +20,27 @@
 //     then release the GIL while rendering: other Python threads keep
 //     running and may edit the graph without affecting that render. One
 //     Engine renders one thing at a time; a second call waits its turn.
-//     Write.execute() keeps the GIL (it snapshots part-way through).
+//   - Ctrl+C stops a render, Write.execute() or Node.track() within about
+//     a tile's work (or a frame's tracking) and raises KeyboardInterrupt:
+//     they run on a thread of their own while the calling thread waits,
+//     checking for it (interruptible()).
 
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 #include <pybind11/stl/filesystem.h>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <exception>
 #include <filesystem>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 
 #include "puke/color/ColorConfig.h"
 #include "puke/color/Display.h"
@@ -166,6 +174,51 @@ std::string reprChannels(const puke::ChannelList& c) {
 // A render at `frame` of a node in `graph`, in the graph's project format.
 puke::RenderContext context(const Graph& graph, double frame, double scale = 1.0) {
     return graph.settings().context(frame, scale);
+}
+
+// Runs work(cancel) on a thread of its own and waits for it, without the
+// GIL, checking for Ctrl+C every 50 ms (Python only sees signals on the
+// main thread, between bytecodes, so a long call made there would
+// otherwise not stop until it's done). On Ctrl+C: sets the flag, waits for
+// work to stop (puke::Cancelled, within about a tile's work) and raises
+// KeyboardInterrupt. Called with the GIL held.
+template <class Work>
+auto interruptible(Work work) {
+    using Result = decltype(work(static_cast<const std::atomic<bool>*>(nullptr)));
+    std::atomic<bool> cancel{false};
+    std::optional<Result> result;
+    std::exception_ptr error;
+    std::mutex mutex;
+    std::condition_variable doneChanged;
+    bool done = false;
+    std::thread worker([&] {
+        try {
+            result.emplace(work(&cancel));
+        } catch (...) {
+            error = std::current_exception();
+        }
+        std::lock_guard lock(mutex);
+        done = true;
+        doneChanged.notify_one();
+    });
+    for (;;) {
+        {
+            py::gil_scoped_release nogil;
+            std::unique_lock lock(mutex);
+            if (doneChanged.wait_for(lock, std::chrono::milliseconds(50), [&] { return done; })) break;
+        }
+        if (PyErr_CheckSignals() != 0) {  // KeyboardInterrupt (or whatever a handler raised) is set
+            cancel = true;
+            {
+                py::gil_scoped_release nogil;
+                worker.join();
+            }
+            throw py::error_already_set();
+        }
+    }
+    worker.join();
+    if (error) std::rethrow_exception(error);
+    return std::move(*result);
 }
 
 // What Python's Engine wraps: an engine plus a lock, because renders run
@@ -408,9 +461,12 @@ may keep editing it. One Engine renders one thing at a time.)")
             [](PyEngine& e, const NodeRef& n, std::optional<Box> region, double frame, double scale) {
                 const auto snap = puke::Snapshot::of(n.get());
                 const auto ctx = context(*n.graph, frame, scale);
-                py::gil_scoped_release nogil;
-                std::lock_guard lock(e.mutex);
-                return e.engine.render(snap, ctx, region ? *region : e.engine.info(snap, ctx).dataWindow);
+                return interruptible([&](const std::atomic<bool>* cancel) {
+                    std::lock_guard lock(e.mutex);
+                    puke::RenderContext c = ctx;
+                    c.cancel = cancel;
+                    return e.engine.render(snap, c, region ? *region : e.engine.info(snap, c).dataWindow);
+                });
             },
             "node"_a, "region"_a = py::none(), "frame"_a = 1.0, "scale"_a = 1.0,
             "Renders `region` (default: the node's data window). Pixels outside the data window are zero. "
@@ -531,7 +587,10 @@ Values are bool, int, float, str, or a sequence of 2 (Vec2) or 4 (Color) numbers
             [](const NodeRef& n, int first, int last, bool apply) {
                 const auto* tracker = dynamic_cast<const puke::TrackingNode*>(&n.get());
                 if (!tracker) throw puke::Error(n.get().name() + ": only Tracker and PlanarTracker nodes track");
-                const puke::TrackResult r = puke::trackFrames(*tracker, n.graph->settings(), first, last);
+                const puke::TrackPlan plan = puke::planTrack(*tracker, first, last);  // with the GIL
+                const puke::ProjectSettings project = n.graph->settings();  // a copy: other threads may edit
+                const puke::TrackResult r = interruptible(
+                    [&](const std::atomic<bool>* cancel) { return puke::runTrack(plan, project, cancel); });
                 if (apply)
                     for (auto& [key, curve] : puke::trackedCurves(*tracker, r)) n.get().setCurve(key, std::move(curve));
                 py::list keys;
@@ -629,8 +688,14 @@ Values are bool, int, float, str, or a sequence of 2 (Vec2) or 4 (Color) numbers
                 const auto* write = dynamic_cast<const puke::WriteNode*>(&n.get());
                 if (!write) throw py::type_error(n.get().name() + " is a " + n.get().typeName() +
                                                  " node; only Write nodes can be executed");
-                std::lock_guard lock(engine.mutex);  // the GIL stays held: execute() snapshots part-way
-                return write->execute(engine.engine, context(*n.graph, frame));
+                const auto snap = puke::Snapshot::of(*write);  // with the GIL: nothing edits meanwhile
+                const auto ctx = context(*n.graph, frame);
+                return interruptible([&](const std::atomic<bool>* cancel) {
+                    std::lock_guard lock(engine.mutex);
+                    puke::RenderContext c = ctx;
+                    c.cancel = cancel;
+                    return write->execute(engine.engine, snap, c);
+                });
             },
             "engine"_a, "frame"_a = 1.0, "Write nodes only: renders and writes one frame. Returns the path written.")
         .def(

@@ -12,10 +12,17 @@
 //
 // --threads 0 (the default) uses every core; --threads 1 renders on one thread.
 //
+// Ctrl+C (or SIGTERM) stops the render within about a tile's work: the
+// frame being rendered isn't written, files already written stay, and it
+// exits with status 130. A file part-way through being written is
+// finished first. A second Ctrl+C stops it at once.
+//
 // Examples:
 //   puke_render shot.puke --frames 1001-1100
 //   puke_render plates/shot.####.exr out/shot.####.exr --frames 1001-1100 --compression zip
 
+#include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -29,6 +36,17 @@
 #include "puke/project/Project.h"
 
 namespace {
+
+// Set by Ctrl+C. Lock-free, so safe to set from a signal handler.
+std::atomic<bool> cancelled{false};
+static_assert(std::atomic<bool>::is_always_lock_free);
+
+extern "C" void onInterrupt(int sig) {
+    cancelled = true;
+    std::signal(sig, SIG_DFL);  // a second one stops at once
+}
+
+constexpr int kCancelledStatus = 130;  // what shells use for "stopped by Ctrl+C"
 
 void usage() {
     std::fprintf(stderr,
@@ -66,24 +84,36 @@ bool parseCount(const std::string& s, int& n) {
 }
 
 // Runs `writes` for every frame, printing each file written. Returns the
-// number of failed (frame, Write) pairs; a failure doesn't stop the others.
+// exit status: success, failure if any (frame, Write) failed (a failure
+// doesn't stop the others), or kCancelledStatus if Ctrl+C stopped it.
 int renderFrames(const std::vector<const puke::WriteNode*>& writes, int first, int last,
                  const puke::ProjectSettings& project, int threads, bool showNames) {
+    std::signal(SIGINT, onInterrupt);
+    std::signal(SIGTERM, onInterrupt);
     puke::Engine engine(puke::EngineOptions{.threads = threads, .cacheBytes = puke::kFrameRangeCacheBytes});
-    int failures = 0;
+    int failures = 0, written = 0;
     for (int f = first; f <= last; ++f) {
         for (const puke::WriteNode* write : writes) {
             const std::string label = showNames ? " " + write->name() : "";
             try {
-                const std::string written = write->execute(engine, project.context(f));
-                std::printf("frame %d%s -> %s\n", f, label.c_str(), written.c_str());
+                if (cancelled) throw puke::Cancelled();
+                puke::RenderContext ctx = project.context(f);
+                ctx.cancel = &cancelled;
+                const std::string path = write->execute(engine, ctx);
+                std::printf("frame %d%s -> %s\n", f, label.c_str(), path.c_str());
+                std::fflush(stdout);
+                ++written;
+            } catch (const puke::Cancelled&) {
+                std::fprintf(stderr, "cancelled at frame %d%s: %d file%s written\n", f, label.c_str(), written,
+                             written == 1 ? "" : "s");
+                return kCancelledStatus;
             } catch (const puke::Error& e) {
                 std::fprintf(stderr, "frame %d%s failed: %s\n", f, label.c_str(), e.what());
                 ++failures;
             }
         }
     }
-    return failures;
+    return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 bool checkFrameTokens(const std::vector<const puke::WriteNode*>& writes, int first, int last) {
@@ -181,8 +211,7 @@ int main(int argc, char** argv) {
             }
         }
         if (!checkFrameTokens(writes, first, last)) return 2;
-        return renderFrames(writes, first, last, graph.settings(), threads, true) == 0 ? EXIT_SUCCESS
-                                                                                            : EXIT_FAILURE;
+        return renderFrames(writes, first, last, graph.settings(), threads, true);
     }
 
     // --- quick conversion: Read -> Write ---
@@ -208,5 +237,5 @@ int main(int argc, char** argv) {
     graph.connect(read, write, 0);
 
     if (!checkFrameTokens({&write}, first, last)) return 2;
-    return renderFrames({&write}, first, last, graph.settings(), threads, false) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    return renderFrames({&write}, first, last, graph.settings(), threads, false);
 }

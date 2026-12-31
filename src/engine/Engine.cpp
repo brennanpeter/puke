@@ -404,6 +404,9 @@ Image Engine::renderSnapshot(const Snapshot& animated, const RenderContext& ctx,
                 if (ctx.cancelled()) throw Cancelled();  // the pool skips the tiles left
                 Image img = inNode(e, "render", [&] { return node->compute(ctx, tile, ins); }, inputInfos[i],
                                    curvesOf(i), others, inputParams[i]);
+                // Cancelled while computing: a node may have stopped part way
+                // (OFX plugins told by abort(), say), so don't keep the tile.
+                if (ctx.cancelled()) throw Cancelled();
                 if (img.region() != tile || img.channels() != infos[i].channels)
                     throw Error(node->name() + ": " + node->typeName() +
                                 " node returned a different region or channel list than requested");

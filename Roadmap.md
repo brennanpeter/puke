@@ -255,8 +255,14 @@ are less settled. What's been built so far is under "Done, by theme".
   share where both act are flagged. Node types in the Nodes menu can be
   given keys too, and the node graph's and viewer's own keys (Tab, 1, F,
   F2, Home) are actions now, so they can be changed.
-- **Cancelling** `puke_render` and Python renders, and built-in nodes
-  checking for cancel within a tile.
+- Done: **cancelling** `puke_render` and Python renders. Ctrl+C stops
+  `puke_render` within about a tile's work, writing nothing for the frame
+  it's on (status 130), and Python's renders, `Write.execute()` and
+  `Node.track()` (`KeyboardInterrupt`). A tile computed while a render
+  was being cancelled is thrown away rather than cached, as a node may
+  have stopped part way (Erode did). HDRMerge, which renders a whole
+  frame at once, checks for cancel as it goes; tiled nodes take at most
+  tens of milliseconds a tile even at their largest sizes.
 
 ### 2. A set extension, start to finish
 - Doing one on a real shot with the Blender tools (see "Set extension
@@ -594,10 +600,9 @@ Smaller items already marked in the code:
   Rec.2020 color spaces, so files tagged with those primaries fall back to
   the project's default unless `$OCIO` is a config that has them
   (`ColorConfig.cpp`).
-- **Cancelling**: takes about one tile's work, as only the engine and
-  OFX plugins (through `abort()`) check; built-in nodes don't check within
-  a tile. `puke_render` and Python renders can't be cancelled yet (Ctrl+C
-  just stops the process), nor a file being written.
+- **Cancelling**: takes about one tile's work (a few nodes and OFX
+  plugins, through `abort()`, stop sooner). A file being written is
+  finished first. Python checks for Ctrl+C only on the main thread.
 - **Other frames**: each node that reads an input at another frame gets
   its own render of it, so two such nodes reading the same input at the
   same frame render it twice (once, with the tile cache on). Every frame

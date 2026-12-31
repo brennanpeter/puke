@@ -61,7 +61,7 @@ Box HDRMergeNode::inputRegion(const RenderContext&, int index, const Box&) const
     return inputInfo(index).dataWindow;  // the ratios are measured over the whole frame
 }
 
-Image HDRMergeNode::compute(const RenderContext&, const Box& region, std::span<const Image* const> inputs) const {
+Image HDRMergeNode::compute(const RenderContext& ctx, const Box& region, std::span<const Image* const> inputs) const {
     std::vector<const Image*> shots;
     for (const Image* in : inputs)
         if (in) shots.push_back(in);
@@ -126,6 +126,7 @@ Image HDRMergeNode::compute(const RenderContext&, const Box& region, std::span<c
     Image out(region, channels);
     std::vector<double> acc(n);
     for (int y = region.y0; y < region.y1; ++y) {
+        if (ctx.cancelled()) throw Cancelled();  // the whole frame in one go (not tiled)
         float* px = out.pixel(region.x0, y);
         for (int x = region.x0; x < region.x1; ++x, px += n) {
             std::fill(acc.begin(), acc.end(), 0.0);
