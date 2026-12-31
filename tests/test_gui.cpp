@@ -215,6 +215,38 @@ int main(int argc, char** argv) {
             doc.setFrame(was);
         }
 
+        // --- Left and Right step frames in the node graph and curve editor
+        // too, as in the viewer; the properties keep their arrow keys.
+        {
+            auto frameKey = [](QWidget& place, Qt::Key key) -> QAction* {
+                for (QAction* a : place.actions())
+                    if (a->shortcut() == QKeySequence(key) && a->shortcutContext() == Qt::WidgetWithChildrenShortcut)
+                        return a;
+                return nullptr;
+            };
+            const puke::ProjectSettings before = doc.settings();
+            const int was = doc.frame(), first = 1;
+            puke::ProjectSettings range = before;
+            range.firstFrame = first, range.lastFrame = 10;
+            doc.setSettings(range);
+            doc.setFrame(first);
+            for (QWidget* place : {static_cast<QWidget*>(&w.graphView()), static_cast<QWidget*>(&w.curveEditor())}) {
+                QAction* next = frameKey(*place, Qt::Key_Right);
+                QAction* previous = frameKey(*place, Qt::Key_Left);
+                CHECK(next && previous);
+                if (next && previous) {
+                    next->trigger();
+                    CHECK(doc.frame() == first + 1);
+                    previous->trigger();
+                    CHECK(doc.frame() == first);
+                }
+            }
+            doc.undoStack().undo();  // the frame range
+            CHECK(doc.settings().lastFrame == before.lastFrame);
+            doc.setFrame(was);
+            CHECK(!frameKey(w.properties(), Qt::Key_Right) && !frameKey(w.properties(), Qt::Key_Left));
+        }
+
         // --- The Tab search creates a node connected to the selection.
         doc.setSelected(&xf);
         w.graphView().setFocus();

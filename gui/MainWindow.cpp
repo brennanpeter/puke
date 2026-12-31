@@ -181,13 +181,16 @@ MainWindow::MainWindow() {
     view->addAction("Fit viewer (F)", this, [this] { viewer_->canvas()->fit(); });
     view->addAction("Fit node graph", this, [this] { graph_->fitAll(); });
     view->addSeparator();
-    // Frame keys act in the viewer and timeline (the node graph and
-    // properties keep their arrow keys).
+    // Frame keys act in the viewer and timeline, the node graph and the
+    // curve editor; not in the properties, whose fields and sliders keep
+    // their arrow keys.
     auto frameAction = [&](const QString& text, const QKeySequence& key, auto fn) {
         QAction* a = view->addAction(text, this, fn);
         a->setShortcut(key);
         a->setShortcutContext(Qt::WidgetWithChildrenShortcut);
         top->addAction(a);
+        graph_->addAction(a);
+        curves_->addAction(a);
         return a;
     };
     frameAction("&Play / stop", QKeySequence(Qt::Key_Space), [this] { timeline_->togglePlay(); });

@@ -258,7 +258,7 @@ build/puke_gui
 | F2 | rename the selected node |
 | S | project settings |
 | Space | play / stop |
-| Left / Right | previous / next frame |
+| Left / Right | previous / next frame (in the viewer, timeline, node graph and curve editor) |
 | F7 | render Write nodes |
 | Ctrl+Z / Ctrl+Shift+Z | undo / redo |
 | Ctrl+D | duplicate |
