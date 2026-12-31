@@ -249,7 +249,12 @@ are less settled. What's been built so far is under "Done, by theme".
   than 4000 files watched): a Reload button by a Read's file, and File >
   Reload All Reads. A reloaded Read's cached tiles and open files aren't
   used again (`ReadNode::reload`).
-- A **keyboard shortcuts editor**.
+- Done: a **keyboard shortcuts editor** (Edit > Keyboard Shortcuts):
+  every menu action's keys, searchable, changed by pressing the new key,
+  cleared or set back to their defaults, kept per user. Keys two actions
+  share where both act are flagged. Node types in the Nodes menu can be
+  given keys too, and the node graph's and viewer's own keys (Tab, 1, F,
+  F2, Home) are actions now, so they can be changed.
 - **Cancelling** `puke_render` and Python renders, and built-in nodes
   checking for cancel within a tile.
 
@@ -562,7 +567,10 @@ Smaller items already marked in the code:
 - **Memory**: the engine reuses its own whole-frame buffers between nodes
   and renders, but every render hands its caller a new image.
   Crop and Transform still read through bounds-checked `Image::at()`.
-- **GUI**: there's no keyboard shortcuts editor.
+- **GUI**: keys widgets handle themselves can't be changed in the
+  shortcuts editor: Delete and Backspace in the node graph, the viewer's
+  tools and the curve editor, and OFX overlays' keys. OFX plugins (a
+  submenu) aren't listed.
 - **Animation**: OFX plugins' paramGetDerivative() and paramGetIntegral()
   treat parameters as constant, and their key functions see no keys.
   Python's `node.params` lists plain values only (animated ones: `keys()`).

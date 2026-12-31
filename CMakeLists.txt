@@ -197,6 +197,7 @@ if(PUKE_GUI)
             gui/RenderDialog.cpp
             gui/RenderJob.cpp
             gui/RotoTool.cpp
+            gui/Shortcuts.cpp
             gui/Timeline.cpp
             gui/TrackerTool.cpp
             gui/Viewer.cpp

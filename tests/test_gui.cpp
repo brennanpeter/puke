@@ -25,6 +25,10 @@
 #include <QTimer>
 #include <QStatusBar>
 #include <QToolButton>
+#include <QKeySequenceEdit>
+#include <QPushButton>
+#include <QSettings>
+#include <QTableWidget>
 #include <QUndoStack>
 
 #include <cmath>
@@ -35,6 +39,7 @@
 
 #include "Document.h"
 #include "ReadWatcher.h"
+#include "Shortcuts.h"
 #include "MainWindow.h"
 #include "NodeGraphView.h"
 #include "ParamInteractWidget.h"
@@ -133,6 +138,10 @@ float plate(int x, int y, int c) { return c == 3 ? 1.0f : 0.004f * x + 0.006f * 
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Settings (keyboard shortcuts) in a folder of the test's, never the user's.
+    const fs::path config = fs::current_path() / "test_gui_config";
+    fs::remove_all(config);
+    qputenv("XDG_CONFIG_HOME", QByteArray::fromStdString(config.string()));
     QApplication app(argc, argv);
     applyTheme();
     const fs::path dir = fs::current_path() / "test_gui_tmp";
@@ -294,6 +303,93 @@ int main(int argc, char** argv) {
             CHECK(doc.settings().lastFrame == before.lastFrame);
             doc.setFrame(was);
             CHECK(!frameKey(w.properties(), Qt::Key_Right) && !frameKey(w.properties(), Qt::Key_Left));
+        }
+
+        // --- Keyboard shortcuts: the menus' actions with their defaults, the
+        // user's own saved per user, and clashes where both act.
+        {
+            Shortcuts& keys = w.shortcuts();
+            CHECK(Shortcuts::settingsFile().startsWith(QString::fromStdString(config.string())));
+            const auto& entries = keys.entries();
+            auto entry = [&](const QString& id) {
+                for (int i = 0; i < int(entries.size()); ++i)
+                    if (entries[i].id == id) return i;
+                return -1;
+            };
+            const int create = entry("Nodes > Create..."), duplicate = entry("Edit > Duplicate"),
+                      fitGraph = entry("View > Fit node graph"), fitViewer = entry("View > Fit viewer"),
+                      save = entry("File > Save"), grade = entry("Nodes > Grade");
+            CHECK(create >= 0 && duplicate >= 0 && fitGraph >= 0 && fitViewer >= 0 && save >= 0 && grade >= 0);
+            if (create >= 0 && duplicate >= 0 && fitGraph >= 0 && fitViewer >= 0 && save >= 0 && grade >= 0) {
+                CHECK(entries[create].defaults == KeyList{QKeySequence(Qt::Key_Tab)});
+                CHECK(entries[grade].defaults.isEmpty());
+                std::vector<KeyList> now;
+                for (const auto& e : entries) now.push_back(e.action->shortcuts());
+                // F fits the node graph or the viewer, wherever it's pressed: no clash.
+                CHECK(keys.clashes(fitGraph, QKeySequence(Qt::Key_F), now).empty());
+                // In the same place (the node graph), or anywhere (Save's): a clash.
+                std::vector<KeyList> edited = now;
+                edited[duplicate] = {QKeySequence(Qt::Key_Tab)};
+                CHECK(keys.clashes(duplicate, QKeySequence(Qt::Key_Tab), edited) == std::vector<int>{create});
+                edited[duplicate] = {QKeySequence(QKeySequence::Save)};
+                CHECK(keys.clashes(duplicate, QKeySequence(QKeySequence::Save), edited) == std::vector<int>{save});
+
+                // The dialog: G for Grade, and a clash shown.
+                {
+                    ShortcutsDialog dialog(keys, &w);
+                    auto* table = dialog.findChild<QTableWidget*>("shortcutsTable");
+                    auto* edit = dialog.findChild<QKeySequenceEdit*>("shortcutEdit");
+                    auto* clash = dialog.findChild<QLabel*>("shortcutClash");
+                    CHECK(table && edit && clash && table->rowCount() == int(entries.size()));
+                    if (table && edit && clash) {
+                        table->selectRow(grade);
+                        edit->setKeySequence(QKeySequence(Qt::Key_G));
+                        CHECK(table->item(grade, 1)->text() == "G" && clash->text().isEmpty());
+                        table->selectRow(duplicate);
+                        edit->setKeySequence(QKeySequence(Qt::Key_F2));  // Rename's, in the node graph
+                        CHECK(clash->text().contains("Edit > Rename..."));
+                        dialog.findChild<QPushButton*>("shortcutDefault")->click();
+                        CHECK(clash->text().isEmpty() && table->item(duplicate, 1)->text() ==
+                                                             QKeySequence(Qt::CTRL | Qt::Key_D).toString(QKeySequence::NativeText));
+                        dialog.accept();
+                    }
+                }
+                CHECK(entries[grade].action->shortcuts() == KeyList{QKeySequence(Qt::Key_G)});
+                // Pressing it makes a Grade.
+                const std::size_t before = doc.graph().nodes().size();
+                w.graphView().setFocus();
+                QKeyEvent g(QEvent::KeyPress, Qt::Key_G, Qt::NoModifier, "g");
+                QApplication::sendEvent(&w.graphView(), &g);
+                CHECK(doc.graph().nodes().size() == before + 1);
+                doc.undoStack().undo();
+                // Saved, and only what isn't a default: loaded again.
+                {
+                    QSettings saved("puke", "puke");
+                    saved.beginGroup("shortcuts");
+                    CHECK(saved.childKeys() == QStringList{"Nodes > Grade"});
+                }
+                entries[grade].action->setShortcuts({});
+                keys.load();
+                CHECK(entries[grade].action->shortcuts() == KeyList{QKeySequence(Qt::Key_G)});
+                // Cleared is saved as no key, not the default.
+                std::vector<KeyList> cleared = now;
+                cleared[create] = {};
+                keys.apply(cleared);
+                entries[create].action->setShortcut(QKeySequence(Qt::Key_Tab));
+                keys.load();
+                CHECK(entries[create].action->shortcuts().isEmpty());
+                // Reset All: every default back, nothing saved.
+                {
+                    ShortcutsDialog dialog(keys, &w);
+                    dialog.findChild<QPushButton*>("shortcutsResetAll")->click();
+                    dialog.accept();
+                }
+                CHECK(entries[create].action->shortcuts() == KeyList{QKeySequence(Qt::Key_Tab)});
+                CHECK(entries[grade].action->shortcuts().isEmpty());
+                QSettings saved("puke", "puke");
+                saved.beginGroup("shortcuts");
+                CHECK(saved.childKeys().isEmpty());
+            }
         }
 
         // --- The Tab search creates a node connected to the selection.

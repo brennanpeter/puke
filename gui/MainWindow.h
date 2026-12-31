@@ -2,6 +2,8 @@
 
 #include <QMainWindow>
 
+#include <memory>
+
 class QTabWidget;
 
 class QLabel;
@@ -14,6 +16,7 @@ class NodeGraphView;
 class CurveEditor;
 class PropertiesPanel;
 class RenderDialog;
+class Shortcuts;
 class Timeline;
 class Viewer;
 
@@ -38,6 +41,7 @@ public:
     QTabWidget& bottomTabs() { return *tabs_; }
     RenderDialog& renderDialog() { return *render_; }
     AssistantServer& assistant() { return *assistant_; }
+    Shortcuts& shortcuts() { return *shortcuts_; }
     // Starts or stops letting AI assistants connect (Assistant menu,
     // puke_gui --listen). Problems go to the status bar.
     void setAssistantListening(bool on);
@@ -65,6 +69,7 @@ private:
     AssistantServer* assistant_;
     QAction* listenAction_;
     QLabel* assistantStatus_;
+    std::unique_ptr<Shortcuts> shortcuts_;  // the menus' keys, and the user's own
 };
 
 }  // namespace pukegui
