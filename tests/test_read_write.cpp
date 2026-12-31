@@ -108,8 +108,11 @@ static void testFileSequences() {
     CHECK(!findFrames((dir / "nowhere" / "shot.####.exr").string()));
 
     // A frame picks its sequence; the pattern has its number's padding.
+    // Frames far off (10000) aren't part of it; a missing one (1004) is.
     s = sequenceOf(base + "shot.1002.exr");
-    CHECK(s && s->pattern == base + "shot.####.exr" && s->first == 1001 && s->last == 10000);
+    CHECK(s && s->pattern == base + "shot.####.exr" && s->first == 1001 && s->last == 1005 && s->count == 4);
+    s = sequenceOf(base + "shot.10000.exr");  // alone out there
+    CHECK(!s);
     s = sequenceOf(base + "a_2.tif");
     CHECK(s && s->pattern == base + "a_#.tif" && s->first == 1 && s->last == 2);
     CHECK(!sequenceOf(base + "other.1001.exr"));  // the only one
@@ -117,6 +120,21 @@ static void testFileSequences() {
     CHECK(!sequenceOf(base + "img.jp2"));         // the extension's digit isn't a frame
     CHECK(!sequenceOf(base + "plain.exr"));
     CHECK(!sequenceOf(base + "shot.####.exr"));   // already a pattern
+
+    // Numbered files far apart aren't frames: icon sizes, picked from a
+    // file dialog, stay stills (they were taken as ###.png, 128 to 512).
+    const fs::path icons = g_dir / "icons";
+    fs::create_directories(icons);
+    for (const char* n : {"16.png", "24.png", "32.png", "48.png", "64.png", "128.png", "256.png", "512.png"})
+        std::ofstream(icons / n).put('x');
+    CHECK(!sequenceOf((icons / "128.png").string()));
+    CHECK(!sequenceOf((icons / "24.png").string()));
+    // Rendered on twos, or with frames missing, they're still a sequence.
+    const fs::path twos = g_dir / "twos";
+    fs::create_directories(twos);
+    for (int f = 1001; f <= 1009; f += 2) std::ofstream(twos / ("r." + std::to_string(f) + ".exr")).put('x');
+    s = sequenceOf((twos / "r.1005.exr").string());
+    CHECK(s && s->first == 1001 && s->last == 1009 && s->count == 5);
 
     // What drag and drop takes: files OpenImageIO reads.
     makeTestFrame(tmp("isimage.exr"), 1);

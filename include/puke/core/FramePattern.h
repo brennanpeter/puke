@@ -36,9 +36,12 @@ std::optional<FileSequence> findFrames(const std::string& pattern);
 
 // The sequence a file is part of: the last number in its name, before the
 // extension, is taken as the frame (shot.1001.exr, shot_v2_1001.exr), and
-// the folder is searched for names that differ only in that number. Needs
-// at least two files, so a lone shot_v2.exr stays a still. The pattern
-// uses #### (as many # as the number has digits).
+// the folder is searched for names that differ only in that number. The
+// sequence is the frames around the file's own, up to a gap of more than
+// 100 frames (a stray file far off is left out). Needs at least two files,
+// so a lone shot_v2.exr stays a still, and at least half the frames from
+// first to last, so numbered files far apart (icon sizes: 16.png, 32.png,
+// 64.png) do too. The pattern uses #### (as many # as the number has digits).
 std::optional<FileSequence> sequenceOf(const std::string& file);
 
 }  // namespace puke
