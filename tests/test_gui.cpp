@@ -52,11 +52,13 @@
 #include "TestUtil.h"
 #include "Timeline.h"
 #include "CornerPinTool.h"
+#include "TransformTool.h"
 #include "TrackerTool.h"
 #include "Viewer.h"
 #include "puke/core/Path.h"
 #include "puke/engine/Engine.h"
 #include "puke/nodes/Registry.h"
+#include "puke/nodes/TransformNode.h"
 #include "puke/project/Project.h"
 
 using namespace pukegui;
@@ -1472,6 +1474,85 @@ int main(int argc, char** argv) {
             doc.setSelected(&bg);
             CHECK(!tool->node() && !tool->press({double(f.x0), double(f.y0)}, 3));
             doc.removeNodes({&pin, &bg});
+        }
+
+        // --- Moving, scaling and rotating a Transform in the viewer.
+        {
+            QUndoStack& undo = doc.undoStack();
+            puke::Node& bg = doc.createNode("Constant", {1900, 0});
+            auto& xf = static_cast<puke::TransformNode&>(doc.createNode("Transform", {1900, 50}, &bg));
+            const puke::Box f = puke::Engine().info(bg, doc.settings().context(doc.frame())).displayWindow;
+            const QPointF mid((f.x0 + f.x1) / 2.0, (f.y0 + f.y1) / 2.0);
+            TransformTool* tool = viewer.transformTool();
+            CHECK(doc.selected() == &xf && tool->node() == &xf);
+            viewer.canvas()->grab();  // paints the frame, ring and pivot
+            auto vec = [&](const char* key) {
+                return xf.param<puke::Vec2>(key, std::string(key) == "scale" ? puke::Vec2{1, 1} : puke::Vec2{0, 0});
+            };
+            const QString name = QString::fromStdString(xf.name());
+            auto near = [](puke::Vec2 a, puke::Vec2 b) { return std::hypot(a[0] - b[0], a[1] - b[1]) < 1e-6; };
+            auto drag = [&](QPointF from, QPointF to) {
+                if (!tool->press(from, 1)) return false;
+                tool->move((from + to) / 2);
+                tool->move(to);
+                tool->release(to);
+                return true;
+            };
+            const int steps = undo.index();
+
+            // Inside the picture: moves it, as one undo step.
+            const QPointF inside(f.x0 + f.width() / 4.0, f.y0 + f.height() / 4.0);
+            CHECK(drag(inside, inside + QPointF(10, 5)));
+            CHECK(near(vec("translate"), {10, 5}) && undo.index() == steps + 1 && undo.text(steps) == "Move " + name);
+            undo.undo();
+            // A corner: scales evenly about the pivot (the middle).
+            const QPointF corner(f.x1, f.y1);
+            CHECK(drag(corner, mid + 2 * (corner - mid)));
+            CHECK(near(vec("scale"), {2, 2}) && near(vec("translate"), {0, 0}));
+            undo.undo();
+            // A side: scales across it only.
+            const QPointF right(f.x1, mid.y());
+            CHECK(drag(right, right + QPointF(f.x1 - mid.x(), 0)));
+            CHECK(near(vec("scale"), {2, 1}));
+            undo.undo();
+            // The ring (12 hit distances round the pivot): a quarter turn up
+            // is 90 degrees counter-clockwise.
+            CHECK(drag(mid + QPointF(TransformTool::kRingRadius, 0), mid + QPointF(0, -TransformTool::kRingRadius)));
+            CHECK(std::fabs(xf.param<double>("rotate", 0) - 90) < 1e-9);
+            undo.undo();
+            CHECK(undo.index() == steps && near(vec("scale"), {1, 1}));
+
+            // The pivot: moves, and the picture stays where it is.
+            doc.setParam(xf, "rotate", 30.0);
+            doc.setParam(xf, "scale", puke::Vec2{2, 0.5});
+            const auto before = xf.matrix().apply(f.x0, f.y0);
+            CHECK(drag(mid, mid + QPointF(20, 10)));
+            const auto after = xf.matrix().apply(f.x0, f.y0);
+            const puke::Vec2 c = vec("center"), t = vec("translate");
+            CHECK(near({c[0] + t[0], c[1] + t[1]}, {mid.x() + 20, mid.y() + 10}));
+            CHECK(std::hypot(after[0] - before[0], after[1] - before[1]) < 1e-6);
+            CHECK(undo.text(undo.index() - 1) == "Move pivot of " + name);
+            for (int i = 0; i < 3; ++i) undo.undo();  // the pivot, scale and rotate
+            CHECK(near(vec("center"), {mid.x(), mid.y()}) && undo.index() == steps);
+
+            // Animated, a drag keys it at the current frame.
+            puke::Curve k;
+            k.setKey(doc.frame(), puke::Vec2{0, 0});
+            doc.editCurve(xf, "translate", k, "Animate");
+            const QPointF inside2 = inside + QPointF(1, 1);
+            CHECK(drag(inside2, inside2 + QPointF(-4, 3)));
+            const puke::Curve* keyed = xf.curve("translate");
+            CHECK(keyed && keyed->keys().size() == 1 &&
+                  near(std::get<puke::Vec2>(keyed->keys()[0].value), {-4, 3}));
+
+            // Away from it all, nothing happens; inverted, or not a
+            // Transform, there's no handle.
+            CHECK(!tool->press({f.x1 + 500.0, f.y1 + 500.0}, 1));
+            doc.setParam(xf, "invert", true);
+            CHECK(!tool->press(inside, 1));
+            doc.setSelected(&bg);
+            CHECK(!tool->node() && !tool->press(inside, 1));
+            doc.removeNodes({&xf, &bg});
         }
 
         // --- The curve editor.

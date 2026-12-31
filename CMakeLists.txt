@@ -184,6 +184,7 @@ if(PUKE_GUI)
         add_library(puke_gui_lib STATIC
             gui/AssistantServer.cpp
             gui/CornerPinTool.cpp
+            gui/TransformTool.cpp
             gui/CurveEditor.cpp
             gui/Document.cpp
             gui/MainWindow.cpp
