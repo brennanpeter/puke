@@ -19,6 +19,10 @@ class ViewerTool : public QObject {
 public:
     using QObject::QObject;
 
+    // How near, in widget pixels, a press must be to hit something; tools
+    // get it in image pixels as `tolerance`.
+    static constexpr double kHitPixels = 6;
+
     // Whether the canvas should take `key` from the window's shortcuts.
     virtual bool wantsKey(int) const { return false; }
 

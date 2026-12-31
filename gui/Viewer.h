@@ -34,6 +34,7 @@ class QSpinBox;
 namespace pukegui {
 
 class CornerPinTool;
+class TransformTool;
 class RotoTool;
 class TrackerTool;
 class ViewerTool;
@@ -221,6 +222,7 @@ public:
     RotoTool* rotoTool() const { return roto_; }
     TrackerTool* trackerTool() const { return tracker_; }
     CornerPinTool* cornerPinTool() const { return cornerPin_; }
+    TransformTool* transformTool() const { return transform_; }
 
     // Waiting for a render of what should be on screen.
     bool busy() const { return shown_ != serial_; }
@@ -307,6 +309,7 @@ private:
     RotoTool* roto_;
     TrackerTool* tracker_;
     CornerPinTool* cornerPin_;
+    TransformTool* transform_;
     // The selected OFX node's overlay, if its plugin has one.
     std::unique_ptr<puke::ofx::Overlay> overlay_;
     bool overlayEditOpen_ = false;

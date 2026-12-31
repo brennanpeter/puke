@@ -173,6 +173,12 @@ Key decisions:
     rendering a frame again once you stop on it), up to a quarter of the
     computer's memory: a 1280x1080 shot of 189 frames fits whole, where
     before about 47 frames did.
+  - **Transform in the viewer** (`TransformTool`), as a paint program's
+    free transform: the input's frame drawn where the transform puts it;
+    drag inside to move, a corner to scale evenly about the pivot, a side
+    to stretch, a ring round the pivot to rotate, the pivot to move it
+    (translate makes up the difference, so the picture stays put). Each
+    drag is one undo step, keyed when animated.
   - **OFX parameter interacts** (`ParamInteract`): a plugin's own
     control for a parameter, in the properties panel instead of the usual
     one. Drawn offscreen with OpenGL at the plugin's preferred size; pen,

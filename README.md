@@ -57,6 +57,9 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
   - Copy and paste, and backdrops.
   - Roto shapes drawn and edited in the viewer.
   - CornerPin corners dragged in the viewer.
+  - Transform moved, scaled and rotated in the viewer: drag inside the
+    picture to move it, a corner to scale it, a side to stretch it, the
+    ring to rotate it, or the pivot to move the pivot.
   - Tracking in the viewer: place a Tracker's points (up to four) and
     their pattern and search squares, or a PlanarTracker's four corners
     round a flat surface, then track forwards or backwards, with Stop;

@@ -26,6 +26,7 @@
 
 #include "Document.h"
 #include "CornerPinTool.h"
+#include "TransformTool.h"
 #include "RotoTool.h"
 #include "TrackerTool.h"
 #include "puke/color/ColorConfig.h"
@@ -305,7 +306,7 @@ void ViewerCanvas::addTool(ViewerTool* tool) {
 }
 
 // Hits within 6 screen pixels.
-constexpr double kHitPixels = 6;
+constexpr double kHitPixels = ViewerTool::kHitPixels;
 
 std::optional<puke::Color> averageColor(const puke::Image& img, const puke::Box& box) {
     const int r = img.channelIndex("R"), g = img.channelIndex("G"), b = img.channelIndex("B"), a = img.channelIndex("A");
@@ -555,6 +556,8 @@ Viewer::Viewer(Document& doc, QWidget* parent) : QWidget(parent), doc_(doc), cac
     canvas_->addTool(tracker_);
     cornerPin_ = new CornerPinTool(doc_, this);
     canvas_->addTool(cornerPin_);
+    transform_ = new TransformTool(doc_, this);
+    canvas_->addTool(transform_);
     auto showTracking = [this, trackBack, trackForward, trackStop, trackPin, trackStatus] {
         const bool tracking = tracker_->tracking();
         const bool shown = tracking || tracker_->node();
