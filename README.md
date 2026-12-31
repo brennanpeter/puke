@@ -54,6 +54,8 @@ Python. See [Roadmap.md](Roadmap.md) for what's done and what's next.
 - **GUI** (Qt 6):
   - Node graph, viewer, properties panel and timeline.
   - Undo and redo for every edit.
+  - Number boxes in the properties changed by dragging up or down on
+    them (Shift: finer, Ctrl: coarser), or by typing.
   - Copy and paste, and backdrops.
   - Roto shapes drawn and edited in the viewer.
   - CornerPin corners dragged in the viewer.

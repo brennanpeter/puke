@@ -196,6 +196,54 @@ int main(int argc, char** argv) {
         CHECK(waitForRender(viewer));
         CHECK(std::fabs(viewerPixel(viewer, 10, 20, 0) - plate(10, 20, 0)) < 1e-5f);
 
+        // --- Dragging up or down on a number box changes it, one step of its
+        // arrows every 4 pixels (Shift: ten times finer), as one undo step.
+        {
+            auto drag = [](QAbstractSpinBox* box, std::initializer_list<QPoint> path,
+                           Qt::KeyboardModifiers mods = Qt::NoModifier) {
+                QLineEdit* edit = box->findChild<QLineEdit*>();
+                auto send = [&](QEvent::Type t, QPoint p, Qt::MouseButtons held) {
+                    QMouseEvent e(t, QPointF(p), QPointF(edit->mapToGlobal(p)), Qt::LeftButton, held, mods);
+                    QApplication::sendEvent(edit, &e);
+                };
+                const QPoint start(20, 10);
+                send(QEvent::MouseButtonPress, start, Qt::LeftButton);
+                for (QPoint p : path) send(QEvent::MouseMove, start + p, Qt::LeftButton);
+                send(QEvent::MouseButtonRelease, start + *(path.end() - 1), Qt::NoButton);
+            };
+            auto* red = paramWidget<QDoubleSpinBox>(w, "multiply", 0);
+            CHECK(red != nullptr);
+            if (red) {
+                const double step = red->singleStep(), before = red->value();
+                const int steps = doc.undoStack().index();
+                // Not until it's clearly moving up or down (3 pixels), then from there.
+                drag(red, {{0, -2}, {0, -5}, {0, -45}});
+                CHECK(std::fabs(red->value() - (before + 10 * step)) < 1e-9);
+                CHECK(grade.hasParam("multiply") && doc.undoStack().index() == steps + 1);
+                drag(red, {{0, -5}, {0, 35}}, Qt::ShiftModifier);  // down 40 pixels, finely
+                CHECK(std::fabs(red->value() - (before + 9 * step)) < 1e-9);
+                drag(red, {{30, -2}, {60, -4}});  // sideways: selecting text, not changing it
+                CHECK(std::fabs(red->value() - (before + 9 * step)) < 1e-9);
+                // Straight after, the same parameter again: still the one step,
+                // as for a slider.
+                CHECK(doc.undoStack().index() == steps + 1);
+                doc.undoStack().undo();
+                CHECK(!grade.hasParam("multiply") && doc.undoStack().index() == steps);
+            }
+            // Whole numbers too.
+            puke::Node& tracker = doc.createNode("PlanarTracker", {300, 0});
+            doc.setSelected(&tracker);
+            auto* reference = paramWidget<QSpinBox>(w, "reference_frame");
+            CHECK(reference != nullptr);
+            if (reference) {
+                const int before = reference->value();
+                drag(reference, {{0, -5}, {0, -25}});
+                CHECK(reference->value() == before + 5 && tracker.numberParam("reference_frame", 0) == before + 5);
+            }
+            doc.removeNodes({&tracker});
+            doc.setSelected(&grade);
+        }
+
         // --- Transform pivots at the middle of its input's frame.
         puke::Node& xf = doc.createNode("Transform", {0, 180}, &grade);
         CHECK((std::get<puke::Vec2>(xf.params().at("center")) == puke::Vec2{80, 45}));
