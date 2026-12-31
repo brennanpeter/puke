@@ -619,23 +619,13 @@ void NodeGraphView::dropEvent(QDropEvent* event) {
     setFocus();
 }
 
+// Tab, 1, F and F2 are the main window's actions on the node graph (so
+// they can be changed in Edit > Keyboard Shortcuts), as is Delete.
 void NodeGraphView::keyPressEvent(QKeyEvent* event) {
     switch (event->key()) {
-        case Qt::Key_Tab:
-            showCreatePopup();
-            return;
         case Qt::Key_Delete:
         case Qt::Key_Backspace:
             doc_.removeNodes(selectedNodes());  // one undo step for all of them
-            return;
-        case Qt::Key_1:
-            if (doc_.selected()) doc_.setViewed(doc_.selected());
-            return;
-        case Qt::Key_F:
-            fitAll();
-            return;
-        case Qt::Key_F2:
-            renameSelected();
             return;
         default:
             QGraphicsView::keyPressEvent(event);

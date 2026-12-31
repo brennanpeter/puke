@@ -468,9 +468,7 @@ void ViewerCanvas::keyPressEvent(QKeyEvent* e) {
     }
     for (ViewerTool* tool : tools_)
         if (tool->key(e->key())) return;
-    if (e->key() == Qt::Key_F) fit();
-    else if (e->key() == Qt::Key_Home) oneToOne();
-    else QWidget::keyPressEvent(e);
+    QWidget::keyPressEvent(e);  // F and Home: the main window's View > Fit viewer and Viewer at 100%
 }
 
 // ================================================================ panel

@@ -256,7 +256,8 @@ build/puke_gui
 | --- | --- |
 | Tab | create a node (in the node graph) |
 | 1 | view the selected node |
-| F | fit the node graph |
+| F | fit the node graph, or the viewer |
+| Home | the viewer at 100% |
 | F2 | rename the selected node |
 | S | project settings |
 | Space | play / stop |
@@ -264,6 +265,12 @@ build/puke_gui
 | F7 | render Write nodes |
 | Ctrl+Z / Ctrl+Shift+Z | undo / redo |
 | Ctrl+D | duplicate |
+
+Change them in **Edit > Keyboard Shortcuts** (search for an action, click
+the shortcut box and press the new key), and give keys to actions that
+have none, such as creating a Grade from the Nodes menu. A key two actions
+share in the same place is shown in orange, as pressing it does neither.
+They're kept per user, in `~/.config/puke/puke.conf`.
 
 Images come in through Read nodes. The easiest way is to drag image files
 from your file manager onto the node graph. You get one Read per sequence

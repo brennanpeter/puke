@@ -25,6 +25,7 @@
 #include "ProjectSettingsDialog.h"
 #include "PropertiesPanel.h"
 #include "RenderDialog.h"
+#include "Shortcuts.h"
 #include "Timeline.h"
 #include "Viewer.h"
 #include "puke/nodes/Registry.h"
@@ -148,12 +149,25 @@ MainWindow::MainWindow() {
         dialog.exec();
     });
     edit->addSeparator();
-    edit->addAction("&Rename... (F2)", this, [this] { graph_->renameSelected(); });
+    graphAction("&Rename...", QKeySequence(Qt::Key_F2), [this] { graph_->renameSelected(); });
     edit->addAction("&Delete nodes", this, [this] { doc_->removeNodes(graph_->selectedNodes()); })->setShortcut(QKeySequence::Delete);
+    edit->addSeparator();
+    edit->addAction("&Keyboard Shortcuts...", this, [this] {
+        ShortcutsDialog dialog(*shortcuts_, this);
+        dialog.exec();
+    })->setObjectName("actionShortcuts");
 
     // --- Nodes: built-ins, then OFX plugins in a submenu
     QMenu* nodes = menuBar()->addMenu("&Nodes");
-    nodes->addAction("Create... (Tab)", this, [this] { graph_->showCreatePopup(); });
+    // Shortcuts that act in one widget (and what's inside it).
+    auto only = [](QAction* a, QWidget* in) {
+        a->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        in->addAction(a);
+        return a;
+    };
+    QAction* create = only(nodes->addAction("&Create...", this, [this] { graph_->showCreatePopup(); }), graph_);
+    create->setShortcut(QKeySequence(Qt::Key_Tab));
+    create->setObjectName("actionCreateNode");
     nodes->addSeparator();
     QMenu* ofx = nullptr;
     for (const auto& type : puke::nodeTypes()) {
@@ -179,11 +193,15 @@ MainWindow::MainWindow() {
 
     // --- View
     QMenu* view = menuBar()->addMenu("&View");
-    view->addAction("View selected node (1)", this, [this] {
+    only(view->addAction("View selected node", this, [this] {
         if (doc_->selected()) doc_->setViewed(doc_->selected());
-    });
-    view->addAction("Fit viewer (F)", this, [this] { viewer_->canvas()->fit(); });
-    view->addAction("Fit node graph", this, [this] { graph_->fitAll(); });
+    }), graph_)->setShortcut(QKeySequence(Qt::Key_1));
+    only(view->addAction("Fit viewer", this, [this] { viewer_->canvas()->fit(); }), viewer_)
+        ->setShortcut(QKeySequence(Qt::Key_F));
+    only(view->addAction("Viewer at 100%", this, [this] { viewer_->canvas()->oneToOne(); }), viewer_)
+        ->setShortcut(QKeySequence(Qt::Key_Home));
+    only(view->addAction("Fit node graph", this, [this] { graph_->fitAll(); }), graph_)
+        ->setShortcut(QKeySequence(Qt::Key_F));
     view->addSeparator();
     // Frame keys act in the viewer and timeline, the node graph and the
     // curve editor; not in the properties, whose fields and sliders keep
@@ -200,7 +218,7 @@ MainWindow::MainWindow() {
     frameAction("&Play / stop", QKeySequence(Qt::Key_Space), [this] { timeline_->togglePlay(); });
     frameAction("Previous frame", QKeySequence(Qt::Key_Left), [this] { timeline_->step(-1); });
     frameAction("Next frame", QKeySequence(Qt::Key_Right), [this] { timeline_->step(1); });
-    view->addAction("First frame", this, [this] { timeline_->goToStart(); });  // Home is the viewer's 1:1
+    view->addAction("First frame", this, [this] { timeline_->goToStart(); });  // Home is the viewer's 100%
     view->addAction("Last frame", this, [this] { timeline_->goToEnd(); });
 
     // --- Assistant: AI assistants working on this project, through puke's
@@ -227,6 +245,10 @@ MainWindow::MainWindow() {
         const QSignalBlocker block(listenAction_);
         listenAction_->setChecked(assistant_->listening());
     });
+
+    // Every menu's there now: their keys are the defaults, then the user's.
+    shortcuts_ = std::make_unique<Shortcuts>(*menuBar());
+    shortcuts_->load();
 
     connect(doc_, &Document::dirtyChanged, this, &MainWindow::updateTitle);
     connect(doc_, &Document::pathChanged, this, &MainWindow::updateTitle);
