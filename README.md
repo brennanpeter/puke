@@ -329,6 +329,10 @@ build/puke_render plates/shot.####.exr out/shot.####.exr --frames 1001-1100 --co
 
 `--threads N` limits the threads used (the default, 0, uses every core).
 
+Ctrl+C stops a render within a moment: the frame it's on isn't written,
+the files already written stay, and it exits with status 130. A second
+Ctrl+C stops it at once.
+
 ### Python
 
 The module is built into `build/python` (installed, into
@@ -353,6 +357,10 @@ engine = puke.Engine()
 for frame in range(1001, 1011):
     write.execute(engine, frame)
 ```
+
+Ctrl+C stops `engine.render()`, `Write.execute()` and `Node.track()`
+part way and raises `KeyboardInterrupt`, writing nothing for the frame
+it was on.
 
 ### With an AI assistant (MCP)
 

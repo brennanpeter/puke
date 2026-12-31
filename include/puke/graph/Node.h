@@ -42,7 +42,8 @@ struct RenderContext {
     double scale = 1.0;
     // Set to true (from any thread) to stop the render early: the engine
     // checks before each node and tile, and throws Cancelled. Nodes that
-    // take long over one tile can check cancelled() as they go. Not part of
+    // take long over one tile can check cancelled() as they go and throw
+    // Cancelled (or stop: what they return isn't kept). Not part of
     // what's rendered: two contexts differing only here give the same image.
     const std::atomic<bool>* cancel = nullptr;
     // The color space Read's "auto" takes float files to be in when they

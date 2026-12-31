@@ -21,7 +21,11 @@
 #if defined(_WIN32)
 #define EXIT_CODE(status) (status)
 #else
+#include <csignal>
+#include <chrono>
+#include <thread>
 #include <sys/wait.h>
+#include <unistd.h>
 #define EXIT_CODE(status) (WIFEXITED(status) ? WEXITSTATUS(status) : -1)
 #endif
 
@@ -245,6 +249,46 @@ static void testProjects() {
     CHECK(r.exitCode == 2 && r.output.find("cannot open project 'missing.puke'") != std::string::npos);
 }
 
+#if !defined(_WIN32)
+// Ctrl+C: the frame being rendered stops and isn't written, files already
+// written stay, status 130. Fast writes the first file at once; Slow (an
+// Erode a thousand pixels wide, minutes on one thread) is stopped.
+static void testCtrlC() {
+    writeText("slow.puke", R"({"format": "puke", "version": 1,
+  "nodes": [
+    {"name": "C", "type": "Constant", "params": {"format": "custom", "size": [2048, 1024], "color": [0.5, 0.5, 0.5, 1]}},
+    {"name": "Erode1", "type": "Erode", "inputs": ["C"], "params": {"size": 1000}},
+    {"name": "Fast", "type": "Write", "inputs": ["C"], "params": {"file": "ctrlc/fast.####.exr"}},
+    {"name": "Slow", "type": "Write", "inputs": ["Erode1"], "params": {"file": "ctrlc/slow.####.exr"}}]})");
+    const fs::path log = g_dir / "ctrlc.txt";
+    const pid_t pid = fork();
+    if (pid == 0) {
+        if (!freopen(log.c_str(), "w", stdout) || !freopen(log.c_str(), "a", stderr)) _exit(99);
+        if (chdir(g_dir.c_str()) != 0) _exit(99);
+        execl(PUKE_RENDER_PATH, PUKE_RENDER_PATH, "slow.puke", "--frames", "1-3", "--threads", "1", nullptr);
+        _exit(99);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const auto waited = [&] { return std::chrono::steady_clock::now() - start; };
+    while (!fs::exists(g_dir / "ctrlc/fast.0001.exr") && waited() < std::chrono::seconds(30))
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // into Slow's frame 1
+    kill(pid, SIGINT);
+    const auto sent = std::chrono::steady_clock::now();
+    int status = 0;
+    waitpid(pid, &status, 0);
+    CHECK(std::chrono::steady_clock::now() - sent < std::chrono::seconds(10));
+    CHECK(EXIT_CODE(status) == 130);
+    std::ifstream in(log);
+    std::stringstream out;
+    out << in.rdbuf();
+    CHECK(out.str().find("cancelled at frame 1 Slow: 1 file written") != std::string::npos);
+    std::vector<std::string> files;
+    for (const auto& f : fs::directory_iterator(g_dir / "ctrlc")) files.push_back(f.path().filename().string());
+    CHECK(files == std::vector<std::string>{"fast.0001.exr"});  // nothing part way (.partial)
+}
+#endif
+
 int main() {
     g_dir = fs::current_path() / "test_cli_tmp";
     fs::remove_all(g_dir);
@@ -256,6 +300,9 @@ int main() {
         testRenderSequence();
         testProjects();
         testRenderFailures();
+#if !defined(_WIN32)
+        testCtrlC();
+#endif
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         ++test::failures;

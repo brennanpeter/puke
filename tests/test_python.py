@@ -498,6 +498,34 @@ class ProjectTests(TempDirTest):
         with self.assertRaisesRegex(TypeError, "only Read nodes can be reloaded"):
             puke.Graph().create("Grade").reload()
 
+    def test_ctrl_c(self):
+        # Ctrl+C stops a long render or Write within about a tile's work and
+        # raises KeyboardInterrupt; the engine renders on afterwards.
+        import _thread
+        import threading
+        import time
+
+        g = puke.Graph()
+        c = g.create("Constant", format="custom", size=(2048, 1024), color=(0.5, 0.5, 0.5, 1))
+        slow = g.create("Erode", size=1000)  # minutes on one thread
+        g.connect(c, slow)
+        w = g.create("Write", file=os.path.join(self.dir, "out.exr"))
+        g.connect(slow, w)
+        e = puke.Engine(threads=1)
+        for run in (lambda: e.render(slow), lambda: w.execute(e)):
+            timer = threading.Timer(0.3, _thread.interrupt_main)
+            start = time.monotonic()
+            timer.start()
+            try:
+                with self.assertRaises(KeyboardInterrupt):
+                    run()
+            finally:
+                timer.cancel()
+                timer.join()
+            self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual(os.listdir(self.dir), ["in.png"])  # nothing written, nor left part way
+        self.assertAlmostEqual(e.render(c, region=puke.Box(0, 0, 2, 2)).pixel(1, 1)[0], 0.5, places=5)
+
     def test_format(self):
         # Renders use the node's graph's project format.
         g = puke.Graph()
