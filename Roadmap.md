@@ -335,16 +335,22 @@ In planned order. Items further down are less settled.
 - Done: PlanarTracker's **matte input**: what passes in front of the
   surface (a person, a hand; a Roto, say) is left out of the match, and
   it follows the surface by what can still be seen, down to a twentieth
-  of it. When the strip still seen is too little to tell the surface's
-  perspective from and the full fit loses it, the perspective is held
-  and the rest fitted. On a shot of a person walking past a van's back
-  panel, covering up to nine tenths of it for twenty frames, it tracked
-  all 189 frames in one go, where it stopped at frame 53 without; the
-  panel lined up better through the gap than hand keys did.
+  of it. On a shot of a person walking past a van's back panel,
+  covering up to nine tenths of it for twenty frames, it tracked all 189
+  frames in one go, where it stopped at frame 53 without; the panel
+  lined up better through the gap than hand keys did.
+- Done: PlanarTracker **keeps the surface's shape** behind a matte when
+  too little of it is seen to tell the shape from (a strip beside someone
+  in front): when a full fit loses the surface, or can't place its
+  corners to within half a pixel, it only moves, turns and scales the
+  shape it had. Once the surface is seen well again, the drift that
+  shape built up (as the surface turned, unseen) is spread back over the
+  frames it was kept, so they join smoothly instead of jumping. On the
+  van shot, the bottom corners had swung down 14 pixels behind the
+  person and jumped back as she passed; now the panel grows steadily
+  through the gap.
 - Later: a recipe using the matte, once we have open footage of
-  something passing in front of a surface. A thin strip of a grainy
-  surface can match well while the far corners swing about (it isn't
-  caught, as the fit doesn't fail): check the track by stabilizing.
+  something passing in front of a surface.
 
 ### 5. Lens distortion
 - Done: **STMap**: moves pixels by a UV map (v up, as in Blender and

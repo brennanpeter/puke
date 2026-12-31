@@ -189,6 +189,12 @@ struct Surface {
 // other pixel (or fewer) is plenty, and much quicker.
 constexpr std::size_t kMaxPixels = 40000;
 
+// Behind a matte, when a full fit can't tell where the surface's corners are
+// to within this many pixels (one standard deviation), its shape is kept
+// instead: what's seen, a strip beside someone in front, is too little to
+// tell it from, and a full fit stretches it.
+constexpr double kUnsure = 0.5;
+
 Surface makeSurface(const std::vector<Gray>& image, const Quad& corners) {
     Surface s;
     s.corners = corners;
@@ -248,30 +254,93 @@ struct Fit {
     Homography warp;  // the surface's frame to this one, in pixels
     double score = 0;
     double covered = 0;  // the share of the surface's pixels on this frame
+    double unsure = 0;   // how far off its corners could be, in pixels (one standard deviation, the worst corner)
+};
+
+// The part of `surface` seen on a frame (`image`, where `warp` puts it): its
+// pixels that land on ones there, not behind a matte or off the frame.
+Surface seenPart(const Surface& surface, const std::vector<Gray>& image, const Homography& warp) {
+    Surface seen = surface;
+    const Homography h = normalized(surface.unit() * warp * surface.pixels());  // in unit coordinates
+    for (std::size_t k = 0; k < seen.levels.size(); ++k) {
+        const double size = std::ldexp(1.0, int(k));
+        std::vector<Surface::Pixel> kept;
+        for (const Surface::Pixel& px : seen.levels[k]) {
+            const auto p = h.apply(px.x, px.y);
+            if (!p) continue;
+            const Vec2 at = surface.fromUnit({(*p)[0], (*p)[1]});
+            if (!std::isnan(image[k].sample(at[0] / size, at[1] / size))) kept.push_back(px);
+        }
+        seen.levels[k] = std::move(kept);
+    }
+    return seen;
+}
+
+// The move, turn and even scale that best take quad `a` onto `b` (least
+// squares, as complex numbers: b = s a + t).
+Homography similarity(const Quad& a, const Quad& b) {
+    Vec2 ma{}, mb{};
+    for (int i = 0; i < 4; ++i) ma[0] += a[i][0] / 4, ma[1] += a[i][1] / 4, mb[0] += b[i][0] / 4, mb[1] += b[i][1] / 4;
+    double re = 0, im = 0, norm = 0;
+    for (int i = 0; i < 4; ++i) {
+        const double ax = a[i][0] - ma[0], ay = a[i][1] - ma[1], bx = b[i][0] - mb[0], by = b[i][1] - mb[1];
+        re += bx * ax + by * ay, im += by * ax - bx * ay, norm += ax * ax + ay * ay;
+    }
+    const double c = norm > 0 ? re / norm : 1, sn = norm > 0 ? im / norm : 0;
+    Homography h;
+    h.m = {c, -sn, mb[0] - (c * ma[0] - sn * ma[1]), sn, c, mb[1] - (sn * ma[0] + c * ma[1]), 0, 0, 1};
+    return h;
+}
+
+// What `align` may change in its guess.
+enum class Fitting {
+    everything,  // the whole warp: moving, turning, scaling, shearing and perspective
+    // Only moving, turning and scaling evenly, keeping the shape it starts
+    // with: for when too little of the surface is seen (a strip beside
+    // someone in front) to tell its shape, which a full fit then gets wrong.
+    keepShape,
 };
 
 // The warp that best lines `surface` up with `image` (a pyramid as deep as
 // the surface's), starting from `guess`: Gauss-Newton on the warp's eight
-// numbers and a brightness gain and offset, coarse to fine.
-// `holdPerspective`: the guess's perspective is kept (its g and h), and only
-// the other six fitted: moving, turning, scaling and shearing, for when too
-// little of the surface can be seen to tell its perspective.
+// numbers (or, keeping its shape, four) and a brightness gain and offset,
+// coarse to fine.
 std::optional<Fit> align(const Surface& surface, const std::vector<Gray>& image, const Homography& guess, double& gain,
-                         double& offset, bool holdPerspective = false) {
+                         double& offset, Fitting fitting = Fitting::everything) {
     // The warp in unit coordinates: h = (a b c / d e f / g h 1).
     Homography h = normalized(surface.unit() * guess * surface.pixels());
     const Quad unitCorners{surface.toUnit(surface.corners[0]), surface.toUnit(surface.corners[1]),
                            surface.toUnit(surface.corners[2]), surface.toUnit(surface.corners[3])};
-    constexpr int kParams = 10;
+    constexpr int kParams = 10;  // the warp's a..h, gain and offset
+    const int fitted = fitting == Fitting::everything ? kParams : 6;
+    std::vector<double> lastA;  // the finest level's last normal equations, for how sure the fit is
+    double lastR2 = 0;
+    std::size_t lastUsed = 0;
+    Homography lastH;
     for (int k = int(surface.levels.size()) - 1; k >= 0; --k) {
         const Gray& g = image[k];
         const double size = std::ldexp(1.0, k);
         const double toLevel = surface.scale / size;  // unit coordinates to this level's pixels
         const double centreX = surface.centre[0] / size, centreY = surface.centre[1] / size;
         for (int iter = 0; iter < 40; ++iter) {
-            std::vector<double> A(kParams * kParams, 0.0), b(kParams, 0.0);
-            std::size_t used = 0;
+            // How each number fitted changes the ten: all of them, or, keeping
+            // the shape, an even scale s, turn r and move tx, ty applied after
+            // the warp, (1 + s, -r, tx / r, 1 + s, ty / 0, 0, 1) times h.
             const auto& m = h.m;
+            std::vector<double> P(kParams * fitted, 0.0);  // [param][fitted]
+            if (fitting == Fitting::everything)
+                for (int i = 0; i < kParams; ++i) P[i * fitted + i] = 1;
+            else {
+                for (int c = 0; c < 3; ++c) {
+                    const double row2 = c < 2 ? m[6 + c] : 1;
+                    P[c * fitted + 0] = m[c], P[c * fitted + 1] = -m[3 + c], P[c * fitted + 2] = row2;
+                    P[(3 + c) * fitted + 0] = m[3 + c], P[(3 + c) * fitted + 1] = m[c], P[(3 + c) * fitted + 3] = row2;
+                }
+                P[8 * fitted + 4] = 1, P[9 * fitted + 5] = 1;  // gain and offset
+            }
+            std::vector<double> A(fitted * fitted, 0.0), b(fitted, 0.0);
+            std::size_t used = 0;
+            double r2 = 0;
             for (const Surface::Pixel& px : surface.levels[k]) {
                 const double w = m[6] * px.x + m[7] * px.y + 1;
                 if (w <= 1e-6) continue;
@@ -284,38 +353,42 @@ std::optional<Fit> align(const Surface& surface, const std::vector<Gray>& image,
                     continue;
                 // The image's slope, per unit of u and v.
                 const double gu = 0.5 * (right - left) * toLevel, gv = 0.5 * (down - up) * toLevel;
-                const double J[kParams] = {gu * px.x / w,
-                                           gu * px.y / w,
-                                           gu / w,
-                                           gv * px.x / w,
-                                           gv * px.y / w,
-                                           gv / w,
-                                           -(gu * u + gv * v) * px.x / w,
-                                           -(gu * u + gv * v) * px.y / w,
-                                           -px.value,
-                                           -1.0};
+                const double full[kParams] = {gu * px.x / w,
+                                              gu * px.y / w,
+                                              gu / w,
+                                              gv * px.x / w,
+                                              gv * px.y / w,
+                                              gv / w,
+                                              -(gu * u + gv * v) * px.x / w,
+                                              -(gu * u + gv * v) * px.y / w,
+                                              -px.value,
+                                              -1.0};
+                double J[kParams] = {};
+                for (int i = 0; i < kParams; ++i)
+                    if (full[i] != 0)
+                        for (int j = 0; j < fitted; ++j) J[j] += full[i] * P[i * fitted + j];
                 const double r = here - (gain * px.value + offset);
-                for (int i = 0; i < kParams; ++i) {
+                r2 += r * r;
+                for (int i = 0; i < fitted; ++i) {
                     b[i] -= J[i] * r;
-                    for (int j = i; j < kParams; ++j) A[i * kParams + j] += J[i] * J[j];
+                    for (int j = i; j < fitted; ++j) A[i * fitted + j] += J[i] * J[j];
                 }
                 ++used;
             }
             if (used < 16) return std::nullopt;
-            for (int i = 0; i < kParams; ++i) {
-                for (int j = 0; j < i; ++j) A[i * kParams + j] = A[j * kParams + i];
-                A[i * kParams + i] *= 1 + 1e-6;  // a touch of damping, against flat directions
+            for (int i = 0; i < fitted; ++i) {
+                for (int j = 0; j < i; ++j) A[i * fitted + j] = A[j * fitted + i];
+                A[i * fitted + i] *= 1 + 1e-6;  // a touch of damping, against flat directions
             }
-            if (holdPerspective)  // g and h stay as they are
-                for (int i : {6, 7}) {
-                    for (int j = 0; j < kParams; ++j) A[i * kParams + j] = A[j * kParams + i] = 0;
-                    A[i * kParams + i] = 1, b[i] = 0;
-                }
-            if (!solve(A, b, kParams)) return std::nullopt;
+            if (k == 0) lastA = A, lastR2 = r2, lastUsed = used, lastH = h;
+            if (!solve(A, b, fitted)) return std::nullopt;
+            double step[kParams] = {};
+            for (int i = 0; i < kParams; ++i)
+                for (int j = 0; j < fitted; ++j) step[i] += P[i * fitted + j] * b[j];
             Homography next = h;
-            for (int i = 0; i < 8; ++i) next.m[i] += b[i];
-            gain += b[8];
-            offset += b[9];
+            for (int i = 0; i < 8; ++i) next.m[i] += step[i];
+            gain += step[8];
+            offset += step[9];
             // Done when no corner moves more than a fiftieth of this level's pixel.
             const auto before = mapQuad(h, unitCorners), after = mapQuad(next, unitCorners);
             h = next;
@@ -347,6 +420,33 @@ std::optional<Fit> align(const Surface& surface, const std::vector<Gray>& image,
     fit.warp = normalized(surface.pixels() * h * surface.unit());
     fit.score = vt > 1e-12 && vi > 1e-12 ? (sti - st * si / n) / std::sqrt(vt * vi) : 0;
     fit.covered = double(n) / std::max<std::size_t>(1, surface.levels[0].size());
+    // How sure: the corners' spread from the fit's covariance (the inverse
+    // of its normal equations, times the leftover noise).
+    if (fitting == Fitting::everything && lastUsed > std::size_t(kParams)) {
+        const double noise = lastR2 / double(lastUsed - kParams);
+        std::vector<double> inv(kParams * kParams, 0.0);
+        for (int c = 0; c < kParams; ++c) {
+            std::vector<double> A = lastA, e(kParams, 0.0);
+            e[c] = 1;
+            if (!solve(A, e, kParams)) {  // nothing to tell them by
+                fit.unsure = HUGE_VAL;
+                return fit;
+            }
+            for (int r = 0; r < kParams; ++r) inv[r * kParams + c] = e[r];
+        }
+        const auto& m = lastH.m;
+        for (const Vec2& c : unitCorners) {
+            const double x = c[0], y = c[1], w = m[6] * x + m[7] * y + 1;
+            const double u = (m[0] * x + m[1] * y + m[2]) / w, v = (m[3] * x + m[4] * y + m[5]) / w;
+            const double du[8] = {x / w, y / w, 1 / w, 0, 0, 0, -u * x / w, -u * y / w};
+            const double dv[8] = {0, 0, 0, x / w, y / w, 1 / w, -v * x / w, -v * y / w};
+            double vu = 0, vv = 0;
+            for (int i = 0; i < 8; ++i)
+                for (int j = 0; j < 8; ++j)
+                    vu += du[i] * inv[i * kParams + j] * du[j], vv += dv[i] * inv[i * kParams + j] * dv[j];
+            fit.unsure = std::max(fit.unsure, std::sqrt(std::max(0.0, (vu + vv) * noise)) * surface.scale);
+        }
+    }
     return fit;
 }
 
@@ -405,6 +505,8 @@ TrackResult trackSurface(const TrackPlan& plan, const ProjectSettings& project, 
     Homography toLast;  // the surface's frame to the last frame tracked
     Homography motion;  // how the last frame moved from the one before
     double gain = 1, offset = 0;
+    int keptFrom = -1;  // the first of the keys tracked keeping the surface's shape, while it's kept
+    Surface seen;       // and the part of the surface seen on the last of them
     const int step = last >= first ? 1 : -1;
     for (int f = first + step; f != last + step; f += step) {
         if (cancel && cancel->load(std::memory_order_relaxed)) {
@@ -440,20 +542,55 @@ TrackResult trackSurface(const TrackPlan& plan, const ProjectSettings& project, 
         const double gainBefore = gain, offsetBefore = offset;
         std::optional<Fit> fit = align(surface, image, guess, gain, offset);
         std::string why = problem(fit);
-        // Behind a matte, the part still seen (a strip beside someone in
-        // front) can be too little to tell the surface's perspective from,
-        // and the full fit loses it. Then try again keeping the perspective
-        // as expected, fitting only the rest.
-        if (!why.empty() && plan.matte) {
-            double heldGain = gainBefore, heldOffset = offsetBefore;
-            std::optional<Fit> held = align(surface, image, guess, heldGain, heldOffset, true);
-            if (problem(held).empty()) fit = held, gain = heldGain, offset = heldOffset, why.clear();
+        // The fit keeping the shape the surface had on the last frame, only
+        // moving, turning and scaling it (from where it was expected).
+        auto keepingShape = [&](const Surface& from, double& keptGain, double& keptOffset) {
+            keptGain = gainBefore, keptOffset = offsetBefore;
+            const Homography start = normalized(similarity(corners, *expected) * toLast);
+            std::optional<Fit> kept = align(from, image, start, keptGain, keptOffset, Fitting::keepShape);
+            return problem(kept).empty() ? kept : std::nullopt;
+        };
+        // Behind a matte, what's still seen can be too little (a strip beside
+        // or above someone in front) to tell the surface's shape from: a full
+        // fit then stretches it, or loses it. Then its shape is kept instead.
+        // (Matching the frame before's surface, only when it's lost: that
+        // surface is just the strip, so the full fit is never sure.)
+        bool keeping = false;
+        if (plan.matte && (!why.empty() || (!plan.everyFrame && fit->unsure > kUnsure))) {
+            double keptGain, keptOffset;
+            if (auto kept = keepingShape(surface, keptGain, keptOffset)) {
+                fit = kept, gain = keptGain, offset = keptOffset, why.clear();
+                keeping = true;
+            }
         }
         if (!why.empty()) {
             result.stopped = at + why;
             break;
         }
         const Quad now = *mapQuad(fit->warp, surface.corners);
+        // Back to a full fit after keeping the shape: how far the kept one
+        // drifted (as the surface turned, unseen) shows as the difference
+        // between this fit and keeping it here too, fitted to the part that
+        // was seen while it was kept. That's spread back over the frames
+        // kept, so they join this one smoothly rather than jumping to it.
+        if (!keeping && keptFrom >= 0) {
+            double keptGain, keptOffset;
+            if (auto kept = keepingShape(seen, keptGain, keptOffset)) {
+                const Quad drifted = *mapQuad(kept->warp, surface.corners);
+                const std::size_t count = result.keys.size() - std::size_t(keptFrom);
+                for (std::size_t j = 0; j < count; ++j) {
+                    const double share = double(j + 1) / double(count + 1);
+                    auto& positions = result.keys[std::size_t(keptFrom) + j].positions;
+                    for (int i = 0; i < 4; ++i)
+                        for (int c = 0; c < 2; ++c) positions[i][c] += share * (now[i][c] - drifted[i][c]);
+                }
+            }
+            keptFrom = -1;
+        }
+        if (keeping && !plan.everyFrame) {
+            if (keptFrom < 0) keptFrom = int(result.keys.size());
+            seen = seenPart(surface, image, fit->warp);
+        }
         motion = normalized(fit->warp * toLast.inverse());
         toLast = fit->warp;
         corners = now;
