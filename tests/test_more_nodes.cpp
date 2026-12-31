@@ -1074,11 +1074,33 @@ bool closeTo(Vec2 a, Vec2 b, double tolerance) { return std::hypot(a[0] - b[0], 
 // the camera moves: its corners drift by different amounts each frame.
 // Behind it, a background of its own moves the other way. `fading`: the
 // light on it dims 4% a frame. `occluded`: a textured disc of radius 24
-// crosses in front of it, left to right, 7 pixels a frame.
+// crosses in front of it, left to right, 7 pixels a frame. `curtain`: a
+// curtain hides all but its top strip (12 of its 60 pixels), and the
+// picture has grain (see Curtain).
+enum class Curtain {
+    none,
+    staying,  // from frame 3 on, and the square keeps its shape (corners from `steadyCorner`)
+    lifting,  // on frames 3 to 8, and the square turns as usual
+};
 class Panel : public Node {
 public:
-    Panel(std::string name, bool fading, bool occluded = false)
-        : Node(std::move(name)), fading_(fading), occluded_(occluded) {}
+    Panel(std::string name, bool fading, bool occluded = false, Curtain curtain = Curtain::none)
+        : Node(std::move(name)), fading_(fading), occluded_(occluded), curtain_(curtain) {}
+    static Vec2 cornerOf(Curtain curtain, int i, double frame) {
+        return curtain == Curtain::staying ? steadyCorner(i, frame) : corner(i, frame);
+    }
+    // From the picture on `frame` to the square's own coordinates.
+    static Homography toSquare(Curtain curtain, double frame) {
+        Homography::Quad at;
+        for (int i = 0; i < 4; ++i) at[i] = {cornerOf(curtain, i, frame)[0], cornerOf(curtain, i, frame)[1]};
+        return *Homography::fromQuads(at, square());
+    }
+    static bool curtainDrawn(Curtain curtain, double frame) {
+        return curtain != Curtain::none && frame >= 3 && (curtain == Curtain::staying || frame <= 8);
+    }
+    // Whether a point (in the square's coordinates) is behind the curtain,
+    // or within `grow` of its edge: the line 12 pixels down the square.
+    static bool behindCurtain(Vec2 onSquare, double grow = 0) { return onSquare[1] > 42 - grow; }
     static double discCentre(double frame) { return 50 + 7 * (frame - 1); }
     // Whether (x, y) is on the disc, or within `grow` pixels of it.
     static bool onDisc(double frame, double x, double y, double grow = 0) {
@@ -1086,6 +1108,12 @@ public:
     }
     const char* typeName() const override { return "Panel"; }
     static Homography::Quad square() { return {{{40, 30}, {120, 30}, {120, 90}, {40, 90}}}; }
+    // The curtained one's corners: the square moving right and down, and
+    // growing 1% a frame.
+    static Vec2 steadyCorner(int i, double frame) {
+        const double a = frame - 1, grow = 1 + 0.01 * a;
+        return {80 + (square()[i][0] - 80) * grow + 2.0 * a, 60 + (square()[i][1] - 60) * grow + 0.8 * a};
+    }
     static Vec2 corner(int i, double frame) {
         const double a = frame - 1;
         const double drift[4][2] = {{2.0, 0.8}, {0.6, 1.6}, {1.4, -0.4}, {2.4, 0.2}};
@@ -1101,10 +1129,8 @@ public:
     }
     Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const>) const override {
         Image out(region, {"R", "G", "B", "A"});
-        const Homography back = *Homography::fromQuads(
-            {{{corner(0, ctx.frame)[0], corner(0, ctx.frame)[1]}, {corner(1, ctx.frame)[0], corner(1, ctx.frame)[1]},
-              {corner(2, ctx.frame)[0], corner(2, ctx.frame)[1]}, {corner(3, ctx.frame)[0], corner(3, ctx.frame)[1]}}},
-            square());
+        const Homography back = toSquare(curtain_, ctx.frame);
+        const bool curtained = curtainDrawn(curtain_, ctx.frame);
         const double light = fading_ ? 1 - 0.04 * (ctx.frame - 1) : 1;
         for (int y = region.y0; y < region.y1; ++y)
             for (int x = region.x0; x < region.x1; ++x) {
@@ -1119,6 +1145,14 @@ public:
                 }
                 if (occluded_ && onDisc(ctx.frame, x + 0.5, y + 0.5))  // its texture moves with it
                     value = 0.5 + 0.45 * std::sin((x + 0.5 - discCentre(ctx.frame)) / 2.5) * std::cos(y / 3.0);
+                if (curtain_ != Curtain::none) {
+                    if (curtained && behindCurtain({u, v}))  // folds, swaying
+                        value = 0.4 + 0.3 * std::sin((x + 0.5) / 3 + ctx.frame);
+                    // Grain: a fixed scramble of the pixel and frame.
+                    const unsigned h = (unsigned(x) * 73856093u) ^ (unsigned(y) * 19349663u) ^
+                                       (unsigned(ctx.frame) * 83492791u);
+                    value += 0.04 * (double((h * 2654435761u) >> 8 & 0xffff) / 0xffff - 0.5);
+                }
                 for (int c = 0; c < 3; ++c) out.pixel(x, y)[c] = float(value);
                 out.pixel(x, y)[3] = 1;
             }
@@ -1127,6 +1161,31 @@ public:
 
 private:
     bool fading_, occluded_;
+    Curtain curtain_;
+};
+
+// Panel's curtain as a matte (A): 1 on it, and 2 pixels above its edge.
+class CurtainMatte : public Node {
+public:
+    CurtainMatte(std::string name, Curtain curtain) : Node(std::move(name)), curtain_(curtain) {}
+    const char* typeName() const override { return "CurtainMatte"; }
+    ImageInfo computeInfo(const RenderContext&, std::span<const ImageInfo* const>) const override {
+        return {Box{0, 0, 160, 120}, Box{0, 0, 160, 120}, ChannelList{"A"}};
+    }
+    Image compute(const RenderContext& ctx, const Box& region, std::span<const Image* const>) const override {
+        Image out(region, {"A"});
+        const Homography toSquare = Panel::toSquare(curtain_, ctx.frame);
+        const bool drawn = Panel::curtainDrawn(curtain_, ctx.frame);
+        for (int y = region.y0; y < region.y1; ++y)
+            for (int x = region.x0; x < region.x1; ++x) {
+                const auto p = toSquare.apply(x + 0.5, y + 0.5);
+                out.pixel(x, y)[0] = drawn && Panel::behindCurtain({(*p)[0], (*p)[1]}, 2) ? 1.f : 0.f;
+            }
+        return out;
+    }
+
+private:
+    Curtain curtain_;
 };
 
 // Panel's disc as a matte: 1 on it, and 2 pixels around it, in `channel`.
@@ -1246,6 +1305,38 @@ static void testPlanarTracker() {
     auto& noAlpha = g.create<Disc>("NoAlpha", "R");
     g.connect(noAlpha, t3, 1);
     CHECK_THROWS(trackFrames(t3, g.settings(), 10, 1), "PlanarTracker3: its matte has no alpha (A) channel");
+
+    // Only a strip along the top seen for most of the way: too little to
+    // tell the surface's shape from, so it's kept, and the bottom corners
+    // aren't pulled off by the grain (as a full fit's are, by 6 pixels).
+    auto curtainedTrack = [&](Curtain curtain, const std::string& name, const std::string& pattern = "first frame") {
+        auto& curtained = g.create<Panel>(name, false, false, curtain);
+        auto& matte = g.create<CurtainMatte>(name + "Matte", curtain);
+        auto& t = static_cast<PlanarTrackerNode&>(add(g, "PlanarTracker", (name + "Tracker").c_str()));
+        g.connect(curtained, t, 0);
+        g.connect(matte, t, 1);
+        for (int i = 0; i < 4; ++i) t.setParam(PlanarTrackerNode::cornerParam(i), Panel::cornerOf(curtain, i, 1));
+        t.setParam("pattern", pattern);
+        const TrackResult result = trackFrames(t, g.settings(), 1, 10);
+        double worst = 0;
+        for (const TrackKey& k : result.keys)
+            for (int i = 0; i < 4; ++i)
+                worst = std::max(worst, std::hypot(k.positions[i][0] - Panel::cornerOf(curtain, i, k.frame)[0],
+                                                   k.positions[i][1] - Panel::cornerOf(curtain, i, k.frame)[1]));
+        return std::pair{result.stopped.empty() && result.keys.size() == 10, worst};
+    };
+    const auto [stayingTracked, stayingWorst] = curtainedTrack(Curtain::staying, "Staying");
+    CHECK(stayingTracked && stayingWorst < 0.3);
+    // A surface turning behind the curtain: the shape kept drifts from its
+    // real one, unseen. Once it's seen whole again, that drift is spread
+    // back over the frames it was kept, so they don't jump to it.
+    const auto [liftingTracked, liftingWorst] = curtainedTrack(Curtain::lifting, "Lifting");
+    CHECK(liftingTracked && liftingWorst < 1);
+    // Matching the frame before's surface (just the strip, while it's
+    // curtained), its shape is only kept when a full fit loses it: it drifts
+    // a little, as before, rather than holding a shape it never gets back from.
+    const auto [eachTracked, eachWorst] = curtainedTrack(Curtain::lifting, "LiftingEach", "every frame");
+    CHECK(eachTracked && eachWorst < 5);
 }
 
 static void testTrackerPoints() {

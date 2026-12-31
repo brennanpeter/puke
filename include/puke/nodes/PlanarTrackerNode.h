@@ -19,7 +19,9 @@ namespace puke {
 // Input 1 (optional, "matte"): what passes in front of the surface (a
 // person, a hand), as alpha, for instance a Roto. Wherever its alpha is
 // 0.5 or more on a frame, those pixels are left out of the match, so the
-// surface is followed by what can still be seen of it.
+// surface is followed by what can still be seen of it. Where that's too
+// little to tell its shape from (a strip beside someone in front), its
+// shape is kept, only moved, turned and scaled, until it's seen well again.
 //
 // It passes its input through untouched. trackFrames() keys the corners;
 // puke_gui (the viewer's Track buttons), Python (Node.track) and the MCP

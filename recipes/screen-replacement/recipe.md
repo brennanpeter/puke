@@ -167,7 +167,8 @@ tape's.
   key or roto it from the plate, and merge it back over the comp. If it
   covers much of the surface, the track goes wrong there too: connect
   the same roto (drawn a little wide) to a PlanarTracker's matte input,
-  and it follows the surface by what can still be seen.
+  and it follows the surface by what can still be seen (where that's
+  only a strip, it keeps the surface's shape until it's seen again).
 - **No markers, or markers that won't track**: a PlanarTracker follows
   the whole surface (every pixel inside four corners you place on it)
   instead of four points, and makes the same CornerPin. On this shot it
