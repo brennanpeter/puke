@@ -43,13 +43,14 @@ struct OpenedFile {
     bool stamped = false;
     std::uintmax_t size = 0;
     long long mtime = 0;
+    unsigned generation = 0;  // OpenFiles' when it was opened
 };
 
 // Files stay open between reads: the engine reads a frame a band of rows
 // at a time, and opening an EXR again for each band about doubles the time
 // it takes to decode. Each read takes a file out (so threads never share
 // one) and puts it back when it's done; a file that changed on disk since
-// it was opened is opened again.
+// it was opened is opened again, as is every file after a Read's reload().
 class OpenFiles {
 public:
     static OpenFiles& instance() {
@@ -63,10 +64,11 @@ public:
         const auto time = std::filesystem::last_write_time(path, timeError);
         const bool stamped = !sizeError && !timeError;
         const long long mtime = stamped ? time.time_since_epoch().count() : 0;
+        const unsigned generation = generation_;
         if (stamped) {
             std::lock_guard lock(mutex_);
             for (auto it = idle_.begin(); it != idle_.end(); ++it)
-                if (it->path == path && it->size == size && it->mtime == mtime) {
+                if (it->path == path && it->size == size && it->mtime == mtime && it->generation == generation) {
                     OpenedFile f = std::move(*it);
                     idle_.erase(it);
                     return f;
@@ -76,7 +78,16 @@ public:
         f.stamped = stamped;
         f.size = size;
         f.mtime = mtime;
+        f.generation = generation;
         return f;
+    }
+
+    // Files open now aren't reused: ones being read are dropped when given
+    // back, and the rest straight away.
+    void renew() {
+        std::lock_guard lock(mutex_);
+        ++generation_;
+        idle_.clear();
     }
 
     // Only files that read without errors come back, as a failed read can
@@ -84,6 +95,7 @@ public:
     void giveBack(OpenedFile f) {
         if (!f.stamped) return;  // couldn't be stat'ed: can't tell if it changes
         std::lock_guard lock(mutex_);
+        if (f.generation != generation_) return;  // opened before a reload
         idle_.push_front(std::move(f));
         if (idle_.size() > kMaxIdle) idle_.pop_back();  // the longest unused
     }
@@ -124,6 +136,7 @@ private:
     const std::size_t kMaxIdle = std::max(8u, 2 * std::thread::hardware_concurrency());
     std::mutex mutex_;
     std::list<OpenedFile> idle_;  // most recently used first
+    std::atomic<unsigned> generation_{0};  // reloads so far
 };
 
 // The spec of the file at `path` (opening it, or reusing an open one).
@@ -259,6 +272,12 @@ void ReadNode::appendHash(Hasher& h, const RenderContext& ctx) const {
     if (!ec) h.add(static_cast<long long>(mtime.time_since_epoch().count()));
     h.add(ColorConfig::current()->hash());
     h.add(ctx.floatColorSpace);
+    h.add(static_cast<std::uint64_t>(reloads_.load()));
+}
+
+void ReadNode::reload() {
+    ++reloads_;
+    OpenFiles::instance().renew();
 }
 
 ImageInfo ReadNode::computeInfo(const RenderContext& ctx, std::span<const ImageInfo* const>) const {

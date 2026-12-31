@@ -23,6 +23,7 @@
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTimer>
+#include <QStatusBar>
 #include <QToolButton>
 #include <QUndoStack>
 
@@ -966,6 +967,44 @@ int main(int argc, char** argv) {
             CHECK(waitFor([&] { return !viewer.busy(); }));
             flat(later, 0.125f);
             CHECK(shows(0.125f));
+
+            // A copy that keeps the old file's size and time looks unchanged,
+            // so it isn't shown, until it's reloaded: with the button by the
+            // Read's file, or File > Reload All Reads. Neither is an edit.
+            // (Uncompressed, so every copy is the same size.)
+            auto uncompressed = [&](const fs::path& path, float v) {
+                test::ExrOptions fo;
+                fo.dataWindow = fo.displayWindow = {0, 0, 16, 16};
+                fo.compression = "none";
+                test::writeImage(path.string(), fo, [v](int, int, int c) { return c == 3 ? 1.0f : v; });
+            };
+            auto copyKeepingTime = [&](float v) {
+                const auto stamp = fs::last_write_time(later);
+                uncompressed(dir / "later_new.exr", v);
+                fs::last_write_time(dir / "later_new.exr", stamp);
+                fs::rename(dir / "later_new.exr", later);
+                runEventsFor(ReadWatcher::kSettleMs + 300);
+            };
+            uncompressed(later, 0.25f);
+            CHECK(shows(0.25f));
+            const int edits = doc.undoStack().index();
+            copyKeepingTime(0.375f);
+            CHECK(shows(0.25f));
+            doc.setSelected(&rd);
+            QApplication::processEvents();
+            auto* reload = find<QToolButton>(w, "reload_file");
+            CHECK(reload != nullptr);
+            if (reload) reload->click();
+            CHECK(shows(0.375f));
+            copyKeepingTime(0.625f);
+            auto* reloadAll = w.findChild<QAction*>("reloadAllReads");
+            CHECK(reloadAll != nullptr);
+            if (reloadAll) reloadAll->trigger();
+            int reads = 0;
+            for (const auto& n : doc.graph().nodes()) reads += std::string(n->typeName()) == "Read";
+            CHECK(reads > 1 && w.statusBar()->currentMessage() == QString("Reloaded %1 Reads").arg(reads));
+            CHECK(shows(0.625f));
+            CHECK(doc.undoStack().index() == edits);
 
             doc.removeNode(rd);  // no Reads of it: not watched
             QApplication::processEvents();

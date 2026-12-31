@@ -244,8 +244,11 @@ are less settled. What's been built so far is under "Done, by theme".
   properties (one step of their arrows every 4 pixels; Shift finer, Ctrl
   coarser), for the x/y pairs, colors and whole numbers that have no
   slider.
-- A **Reload** button for Reads, for when watching files misses a change
-  (network drives; more than 4000 files watched).
+- Done: **Reload** for Reads, for when watching files misses a change
+  (network drives; a copy that keeps the old file's size and time; more
+  than 4000 files watched): a Reload button by a Read's file, and File >
+  Reload All Reads. A reloaded Read's cached tiles and open files aren't
+  used again (`ReadNode::reload`).
 - A **keyboard shortcuts editor**.
 - **Cancelling** `puke_render` and Python renders, and built-in nodes
   checking for cancel within a tile.
@@ -528,7 +531,7 @@ Smaller items already marked in the code:
 
 - **Files changing on disk**: puke_gui watches at most 4000 of the
   files Reads use (`ReadWatcher`), and network drives may not report
-  changes at all; there's no Reload button to fall back on yet.
+  changes at all (Reload is the fallback).
 - **MotionVectors**: works out the whole frame's flow on every render,
   even when only part of the frame is asked for, so the viewer showing a
   different part of the same frame works it out again (0.3 s an HD frame

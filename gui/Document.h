@@ -98,6 +98,11 @@ public:
     // becomes the sequence (shot.####.exr). A path with a frame token gets
     // first/last from the frames found; without, they're left alone.
     void setReadFile(puke::Node& read, const std::string& path, bool asSequence);
+    // Reads the files of these Reads (other nodes are skipped), or of every
+    // Read, from disk again, for when watching them missed a change. Not
+    // an edit: nothing changes in the project. Returns how many Reads.
+    int reloadReads(const std::vector<puke::Node*>& nodes);
+    int reloadAllReads();
     // Read nodes for these files, in a row from `position`, as one step:
     // one per sequence (any number of its files), one per other image.
     // Files OpenImageIO can't read, and folders, are skipped. Returns the

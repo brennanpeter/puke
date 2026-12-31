@@ -520,6 +520,15 @@ void PropertiesPanel::rebuild() {
                         else doc_.setParam(node, key, f.toStdString());
                     });
                 }
+                if (readFile) {
+                    auto* reload = new QToolButton;
+                    reload->setText("Reload");
+                    reload->setObjectName(QString::fromStdString("reload_" + key));
+                    reload->setToolTip("Read the files from disk again (they're shown again by themselves when "
+                                       "they change, but a network drive may not say so)");
+                    h->addWidget(reload);
+                    connect(reload, &QToolButton::clicked, this, [this, &node] { doc_.reloadReads({&node}); });
+                }
                 refreshValue = [edit, current] {
                     QSignalBlocker b(edit);
                     edit->setText(asText(current()));
