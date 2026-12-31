@@ -231,12 +231,110 @@ Key decisions:
 
 Where puke is going: a compositor that junior artists can take hard shots
 on with, and learn new kinds of effects in, with an assistant that knows
-compositing working beside them (the MCP server, live in puke_gui). Hence
-a recipe book first, then the nodes recipes for real shots need.
+compositing working beside them (the MCP server, live in puke_gui).
 
-In planned order. Items further down are less settled.
+In planned order (Peter's, as of 31 December 2026). Items further down
+are less settled. What's been built so far is under "Done, by theme".
 
-### 1. Recipe book
+### 1. Workflow and GUI
+- Done: **Left and Right step frames** in the node graph and curve
+  editor too, not only with the viewer or timeline focused (the
+  properties keep their arrow keys, for fields and sliders).
+- Done: **number boxes changed by dragging** up or down on them in the
+  properties (one step of their arrows every 4 pixels; Shift finer, Ctrl
+  coarser), for the x/y pairs, colors and whole numbers that have no
+  slider.
+- A **Reload** button for Reads, for when watching files misses a change
+  (network drives; more than 4000 files watched).
+- A **keyboard shortcuts editor**.
+- **Cancelling** `puke_render` and Python renders, and built-in nodes
+  checking for cancel within a tile.
+
+### 2. A set extension, start to finish
+- Doing one on a real shot with the Blender tools (see "Set extension
+  with Blender" under Done, by theme), to find what's missing or awkward
+  along the way, and fixing that.
+
+### 3. Getting puke into people's hands
+- Publishing the wheels on PyPI as puke-vfx (trusted publishing from the
+  workflow, once set up on PyPI), and trying the downloads on a clean
+  system.
+- Recipes in puke_gui itself (a Help menu that shows them), rather than
+  only on GitHub.
+- The assistant opening a recipe's example comp (as an untitled project,
+  footage paths made absolute so saving can't overwrite the example), or
+  bringing its nodes in beside the artist's own comp. For now it teaches
+  from `read_recipe`, building the recipe in the artist's comp.
+
+### 4. For shots like the sign replacement practice
+- CornerPin's `from` corners dragged in the viewer too: a from/to switch,
+  showing the pin's input (a flat card, say) with the `from` corners on
+  it, to choose by eye which part of it goes onto the `to` corners.
+- Measuring grain in puke_gui (drag a box in the viewer, as for picking
+  a color), so artists can match grain without Python or the assistant.
+- Roto: per-point feather, motion blur, open strokes (paint).
+- Motion blur built into Transform and Roto, rendering the input once
+  rather than at every sample.
+- Transform and CornerPin not aliasing when they shrink by more than
+  about 2× (see Known gaps).
+
+### 5. Recipes waiting on footage
+- Tracking behind a matte (PlanarTracker's matte input), once we have
+  open footage of something passing in front of a surface.
+- Lens distortion (undistort, comp, redistort), once we have footage
+  with a known lens.
+- A sign or sky on a solved shot, once we have a shot solved in Blender.
+
+### 6. Blender and 3D
+- Exporting planes from Blender as Cards, so placing one there places it
+  in puke.
+- The solve's lens distortion in the camera export, to set up
+  LensDistortion.
+- Lens shift and non-square pixels (the script warns about them).
+- Card images much smaller on screen than they are can shimmer (no
+  filtering for shrinking yet; a Blur or Reformat before the Card helps).
+- Several cards at once, in depth order (a Scene node), geometry, and
+  projecting the plate onto it.
+- Stitch360 lining up the seams by itself (the back lens's turn is
+  parameters, 0 by default; fitting it to the overlap wasn't reliable
+  enough), and raw vignetting for cameras other than the X3.
+- LensDistortion: Blender's Nuke and Brown models if anyone needs them;
+  an identity ST map from puke, for lenses puke can't model.
+
+### 7. Optical flow
+- VectorBlur: a shutter that opens on the frame or closes on it, not
+  only centred; a depth pass, to know what's in front.
+- MotionVectors working out only the direction asked for (VectorWarp
+  uses one, and pays for both), and only the region asked for (see Known
+  gaps); holding paint out where something passes in front (occlusion).
+
+### 8. Color
+- A switch for straight-alpha (unpremultiplied) images.
+- Camera log spaces (LogC, S-Log3, Log3G10...) and P3 and Rec.2020 in
+  the built-in config.
+- An OCIO config per project (frame range and format are project
+  settings already). Pixel aspect ratio in formats (square pixels only
+  now).
+
+### 9. Performance and foundations
+- Run independent branches of the graph at the same time.
+- Faster large blurs (see Known gaps).
+- A tile cache policy, such as caching only expensive nodes or the
+  viewer's output.
+- GPU backend behind the existing pixel-math interface.
+- Nodes written in Python (needs GIL handling around compute()).
+- Deep compositing.
+- puke's own camera solver, if importing Blender's turns out not to be
+  enough.
+- Look at Natron (open source, OFX-based, modeled on Nuke) for ideas and
+  pitfalls.
+
+Not planned: a shot list in puke (a spreadsheet does it, and the
+assistant can work from one).
+
+## Done, by theme
+
+### Recipe book
 - How to make an effect, read by both the artist (in puke's docs) and the
   assistant (through the MCP server, as resources or a tool), from the
   same files. Each recipe: what the effect is, the node graph, why each
@@ -259,10 +357,8 @@ In planned order. Items further down are less settled.
   (the background blurred, just inside the foreground's edge, added to
   it); the green screen recipe uses LightWrap, and Erode for fringes and
   core mattes.
-- Recipes in puke_gui itself (a Help menu that shows them), rather than
-  only on GitHub.
 
-### 2. Packaging
+### Packaging
 - Install rules, and a pip-installable Python module, then downloadable
   builds: junior artists won't build from source.
 - Done: install rules (`cmake --install`): the programs, `puke-mcp`, the
@@ -294,17 +390,12 @@ In planned order. Items further down are less settled.
   AppImage on Ubuntu 22.04, and wheels for Python 3.10 to 3.14 with
   cibuildwheel in a manylinux_2_28 container, each tried once built;
   a tag (v0.1.0) makes a draft release with them attached.
-- Next: publishing the wheels on PyPI as puke-vfx (trusted publishing
-  from the workflow, once set up on PyPI), and trying the downloads on
-  a clean system.
 
-### 3. Grain
+### Grain
 - Done: **AddGrain** (size and intensity per channel, a brightness
   response, the same however it's tiled, grained through alpha), and
   **grain matching**: `measure_grain` (Python and the MCP server, which
   suggests AddGrain settings) and a recipe for it.
-- Measuring grain in puke_gui (drag a box in the viewer, as for picking
-  a color), so artists can match grain without Python or the assistant.
 - Done: **Denoise**, spatial (edge-aware: neighbours weighted by how
   they differ compared with the grain, set from `measure_grain`) or
   temporal (a median over frames, for locked-off shots, or over frames
@@ -312,7 +403,7 @@ In planned order. Items further down are less settled.
   **regrain** as a recipe with Merge nodes (plate minus denoised, added
   over the comp).
 
-### 4. Tracker v2 and corner pinning
+### Tracker v2 and corner pinning
 - Done: **CornerPin** (a perspective warp taking four points to four
   others; unset corners are the input's; its corners dragged in the
   viewer).
@@ -349,10 +440,8 @@ In planned order. Items further down are less settled.
   van shot, the bottom corners had swung down 14 pixels behind the
   person and jumped back as she passed; now the panel grows steadily
   through the gap.
-- Later: a recipe using the matte, once we have open footage of
-  something passing in front of a surface.
 
-### 5. Lens distortion
+### Lens distortion
 - Done: **STMap**: moves pixels by a UV map (v up, as in Blender and
   Nuke), so distortion from Blender, 3DEqualizer and others can be used
   as it is.
@@ -360,11 +449,8 @@ In planned order. Items further down are less settled.
   with its camera solve's numbers (focal length, sensor width, optical
   centre, k1-k3), undistort and distort, with overscan in the data
   window; where strong distortion folds back, no picture.
-- Later: a recipe (undistort, comp, redistort) once we have footage with
-  a known lens; Blender's Nuke and Brown models if anyone needs them; an
-  identity ST map from puke, for lenses puke can't model.
 
-### 6. Camera import and cards
+### Camera import and cards
 - Done: **Camera** and **Card**. A Blender script
   (`tools/blender/puke_export_camera.py`) exports the scene's camera,
   baked on every frame, to JSON; File > Import Camera (or
@@ -373,20 +459,8 @@ In planned order. Items further down are less settled.
   through it. Blender's coordinates throughout (Z up, XYZ Euler degrees).
   Checked against Blender's own projection, within a pixel, for a moving
   camera, a zoom, portrait frames and each sensor fit.
-- Later:
-  - a recipe (sign or sky on a solved shot), once we have a shot solved
-    in Blender;
-  - exporting planes from Blender as Cards, so placing one there places
-    it in puke;
-  - the solve's lens distortion in the export, to set up LensDistortion;
-  - lens shift and non-square pixels (the script warns about them);
-  - card images much smaller on screen than they are can shimmer (no
-    filtering for shrinking yet; a Blur or Reformat before the Card
-    helps);
-  - several cards at once, in depth order (a Scene node), geometry, and
-    projecting the plate onto it.
 
-### 7. Optical flow
+### Optical flow
 - Done: **MotionVectors** (step 1 of 4): forward and backward vectors
   as channels, with OpenCV's DIS (fast, medium or fine). OpenCV is now a
   required dependency (core, imgproc and video only).
@@ -409,13 +483,8 @@ In planned order. Items further down are less settled.
   shutter in frames, centred as in Blender; in the Retime recipe, a
   double-speed retime with the blur a 180° shutter would have recorded.
   Optical flow's four steps are done.
-- Later: a shutter that opens on the frame or closes on it, not only
-  centred; VectorBlur taking a depth pass, to know what's in front.
-- Later: MotionVectors working out only the direction asked for
-  (VectorWarp uses one, and pays for both); holding paint out where
-  something passes in front (occlusion).
 
-### 8. Set extension with Blender
+### Set extension with Blender
 Blender does the 3D (geometry, lighting, shadows), puke the comp, with
 the plate never re-rendered: Blender gives the CG and a light ratio (its
 shadows and bounce on the set), and puke multiplies the plate by it.
@@ -444,9 +513,6 @@ shadows and bounce on the set), and puke multiplies the plate by it.
   (measured on an X3). Tried on an X3's DNG brackets of two stations:
   within 1% of a separate Python merge and stitch, and lit test balls in
   Cycles as expected.
-- Later: lining up the seams by themselves (the back lens's turn is
-  parameters, 0 by default; fitting it to the overlap wasn't reliable
-  enough); raw vignetting for cameras other than the X3.
 - Done (item 5): Compify-style de-lighting, in the Blender add-on (De-light
   Set): it renders the set's light alone on every frame (white to the
   camera, its own colour to bounce light, twice so the bounce is
@@ -455,37 +521,6 @@ shadows and bounce on the set), and puke multiplies the plate by it.
   cube on a checked desk), the CG's error against the truth went from
   0.031 to 0.008 in Blender 4.1 and 5.2. The add-on's Bounce slider is
   gone: it was a hand-made stand-in for this.
-
-### Also, smaller
-- Cancelling `puke_render` and Python renders; built-in nodes checking
-  for cancel within a tile.
-- CornerPin's `from` corners dragged in the viewer too: a from/to switch,
-  showing the pin's input (a flat card, say) with the `from` corners on
-  it, to choose by eye which part of it goes onto the `to` corners.
-- A keyboard shortcuts editor.
-
-### Later
-- Motion blur built into Transform and Roto, rendering the input once
-  rather than at every sample.
-- Roto: per-point feather, motion blur, open strokes (paint).
-- Deep compositing.
-- GPU backend behind the existing pixel-math interface.
-- Run independent branches of the graph at the same time.
-- An OCIO config per project (frame range and format are project
-  settings already). Pixel aspect ratio in formats (square pixels only
-  now).
-- Nodes written in Python (needs GIL handling around compute()).
-- puke's own camera solver, if importing Blender's turns out not to be
-  enough.
-- The assistant opening a recipe's example comp (as an untitled project,
-  footage paths made absolute so saving can't overwrite the example), or
-  bringing its nodes in beside the artist's own comp. For now it teaches
-  from `read_recipe`, building the recipe in the artist's comp.
-- Look at Natron (open source, OFX-based, modeled on Nuke) for ideas and
-  pitfalls.
-
-Not planned: a shot list in puke (a spreadsheet does it, and the
-assistant can work from one).
 
 ## Known gaps
 
