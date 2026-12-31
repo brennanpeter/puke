@@ -442,6 +442,9 @@ shadows and bounce on the set), and puke multiplies the plate by it.
 ### Also, smaller
 - Cancelling `puke_render` and Python renders; built-in nodes checking
   for cancel within a tile.
+- CornerPin's `from` corners dragged in the viewer too: a from/to switch,
+  showing the pin's input (a flat card, say) with the `from` corners on
+  it, to choose by eye which part of it goes onto the `to` corners.
 - A keyboard shortcuts editor.
 
 ### Later
